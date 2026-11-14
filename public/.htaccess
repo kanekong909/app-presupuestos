@@ -1,0 +1,5 @@
+# La app es de una sola pagina: cualquier direccion (/presupuestos/3…) carga index.html y la app decide que pantalla enseñar
+RewriteEngine On
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteRule ^ index.html [L]

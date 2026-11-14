@@ -1,0 +1,89 @@
+@import "tailwindcss";
+
+/* Colores y letras de CLIM ELÉCTRICOS. El amarillo, solo para lo activo (paso actual, foco, botón principal). */
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: "Montserrat", "Inter", ui-sans-serif, system-ui, sans-serif;
+
+  --color-azul-50: #eef3fb;
+  --color-azul-100: #dbe5f6;
+  --color-azul-200: #b7caec;
+  --color-azul-400: #6a8fd0;
+  --color-azul-500: #3b6ab9;
+  --color-azul-600: #31599f;
+  --color-azul-700: #284882;
+  --color-azul-800: #1e3663;
+  --color-azul-900: #142545;
+  --color-celeste: #2094d6;
+  --color-amarillo-100: #fff4d6;
+  --color-amarillo-300: #fde08f;
+  --color-amarillo-400: #fbc646;
+  --color-amarillo-600: #c99512;
+  --color-tinta: #16213a;
+  --color-gris-50: #f6f7f9;
+  --color-gris-100: #eef0f3;
+  --color-gris-200: #e1e5eb;
+  --color-gris-300: #cbd2dc;
+  --color-gris-400: #9aa4b2;
+  --color-gris-500: #6b7686;
+  --color-gris-600: #4b5565;
+  --color-rojo: #c4321c;
+  --color-rojo-50: #fdeeeb;
+  --color-verde: #138a4f;
+  --color-verde-50: #e7f6ee;
+
+  --shadow-tarjeta: 0 1px 2px rgb(22 33 58 / 0.04), 0 4px 16px -4px rgb(22 33 58 / 0.08);
+  --shadow-flota: 0 12px 40px -12px rgb(20 37 69 / 0.35);
+  --animate-chispa: chispa 1.6s ease-in-out infinite;
+
+  @keyframes chispa {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.55; transform: scale(1.35); }
+  }
+}
+
+html, body, #root { height: 100%; }
+body {
+  @apply bg-gris-50 text-tinta font-sans antialiased;
+  font-feature-settings: "cv11", "ss01";
+}
+
+/* Las cifras siempre alineadas (importes, totales, tiempos) */
+.cifras { font-variant-numeric: tabular-nums; }
+
+/* Fondo de plano técnico: una cuadrícula muy suave, como la de un plano eléctrico */
+.plano {
+  background-color: var(--color-gris-50);
+  background-image:
+    linear-gradient(to right, rgb(59 106 185 / 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(59 106 185 / 0.06) 1px, transparent 1px),
+    linear-gradient(to right, rgb(59 106 185 / 0.035) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(59 106 185 / 0.035) 1px, transparent 1px);
+  background-size: 96px 96px, 96px 96px, 24px 24px, 24px 24px;
+}
+.plano-oscuro {
+  background-color: var(--color-azul-900);
+  background-image:
+    linear-gradient(to right, rgb(255 255 255 / 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(255 255 255 / 0.06) 1px, transparent 1px),
+    linear-gradient(to right, rgb(255 255 255 / 0.025) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(255 255 255 / 0.025) 1px, transparent 1px);
+  background-size: 96px 96px, 96px 96px, 24px 24px, 24px 24px;
+}
+
+/* Foco visible y bonito (teclado) */
+:focus-visible { outline: 2px solid var(--color-amarillo-400); outline-offset: 2px; border-radius: 6px; }
+
+/* La barra de abajo del móvil respeta la zona segura del iPhone */
+.zona-segura { padding-bottom: env(safe-area-inset-bottom); }
+
+/* Al imprimir / guardar como PDF: hoja A4, con los colores tal cual y sin fondo de plano */
+@page { size: A4; margin: 12mm; }
+@media print {
+  *, *::before, *::after { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  html, body, #root { height: auto; background: #fff !important; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
