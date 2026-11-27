@@ -1,4 +1,5 @@
-// TRABAJOS TIPO — partidas unificadas guardadas para reutilizarlas en otros presupuestos. Se crean desde una partida unificada («Guardar como trabajo tipo»).
+// COMPUESTOS (antes «trabajos tipo») — recetas de varios productos y/o servicios para meterlas de una vez en un presupuesto. Se crean desde cero
+// («Nuevo compuesto») o desde una partida unificada («Guardar como compuesto»). Cada uno dice cómo lo ve el cliente y qué componentes se multiplican.
 import { clsx } from 'clsx'
 import { AlertTriangle, Check, ChevronDown, Package, Pencil, Plus, Repeat2, Wrench, X } from 'lucide-react'
 import { useState } from 'react'
@@ -19,13 +20,18 @@ export function TrabajosTipo() {
   return (
     <div className="grid gap-4">
       <Tarjeta className="p-5">
-        <h2 className="font-display text-lg font-bold">Trabajos tipo</h2>
-        <p className="mt-1 max-w-2xl text-sm text-gris-500">Partidas unificadas guardadas para usarlas en cualquier presupuesto con un clic («Trabajo tipo» en la pantalla del presupuesto). Se crean desde una partida unificada con <strong>«Guardar como trabajo tipo»</strong>. Al usarlos, los precios son los de ese día, no los de cuando se guardaron.</p>
+        <h2 className="font-display text-lg font-bold">Compuestos</h2>
+        <p className="mt-1 max-w-2xl text-sm text-gris-500">Un <strong>compuesto</strong> es una receta de varios productos y/o servicios (por ejemplo «Instalación de split 1x1»: equipo, tubería, soporte y mano de obra) que se mete en un presupuesto de una vez, con los precios de hoy. En el presupuesto: «+ Añadir línea» › <strong>Compuesto</strong>, o el botón <strong>Compuesto</strong>.</p>
+        <ul className="mt-2 max-w-2xl list-disc space-y-0.5 pl-5 text-sm text-gris-500">
+          <li><strong>Cómo lo ve el cliente:</strong> como una sola partida (sin desglose) o con cada componente por separado.</li>
+          <li><strong>× cantidad</strong> en cada componente: si está marcado, se multiplica al pedir 2, 3… (equipo, soporte); si no, va una sola vez (un desplazamiento).</li>
+        </ul>
+        <NuevoCompuesto alCrear={refrescar} />
       </Tarjeta>
       <Tarjeta className="overflow-hidden">
         {q.isLoading && <Cargando />}
         {q.error && <div className="p-4"><Aviso>{mensaje(q.error)}</Aviso></div>}
-        {q.data?.trabajos.length === 0 && <p className="p-8 text-center text-sm text-gris-500">Todavía no hay ninguno. Unifica partidas en un presupuesto y pulsa «Guardar como trabajo tipo».</p>}
+        {q.data?.trabajos.length === 0 && <p className="p-8 text-center text-sm text-gris-500">Todavía no hay ninguno. Crea uno con «Nuevo compuesto» o, en un presupuesto, unifica partidas y pulsa «Guardar como compuesto».</p>}
         <ul className="divide-y divide-gris-100">
           {q.data?.trabajos.map((t) => <Fila key={t.id} t={t} alCambiar={refrescar} />)}
         </ul>
@@ -34,17 +40,55 @@ export function TrabajosTipo() {
   )
 }
 
+/** Crear un compuesto desde cero: nombre, descripción, palabras para encontrarlo y cómo lo ve el cliente. Los componentes se añaden después. */
+function NuevoCompuesto({ alCrear }: { alCrear: () => void }) {
+  const [abierto, setAbierto] = useState(false)
+  const [d, setD] = useState({ titulo: '', descripcion: '', palabras: '', mostrar: 'UNIFICADO' as 'UNIFICADO' | 'DESGLOSADO' })
+  const crear = useMutation({
+    mutationFn: () => api('trabajos-tipo', { metodo: 'POST', cuerpo: d }),
+    onSuccess: () => { toast.success('Compuesto creado: ábrelo («Ver componentes») y añádele sus productos y servicios.'); setD({ titulo: '', descripcion: '', palabras: '', mostrar: 'UNIFICADO' }); setAbierto(false); alCrear() },
+    onError: (e) => toast.error(mensaje(e)),
+  })
+  if (!abierto) return <Boton className="mt-3 !px-4 !py-2 text-sm" icono={<Plus className="size-4" />} onClick={() => setAbierto(true)}>Nuevo compuesto</Boton>
+  return (
+    <form className="mt-3 grid gap-2 rounded-xl border border-gris-200 p-3" onSubmit={(e) => { e.preventDefault(); crear.mutate() }}>
+      <label className="text-xs font-semibold text-gris-600">Nombre (es lo que ve el cliente si va en una sola partida)<input autoFocus className={entradaClase + ' mt-1 !py-2'} maxLength={200} value={d.titulo} onChange={(e) => setD({ ...d, titulo: e.target.value })} placeholder="Ej.: Instalación de split 1x1 hasta 3 m" /></label>
+      <label className="text-xs font-semibold text-gris-600">Descripción<textarea className={entradaClase + ' mt-1 min-h-16 !py-2'} maxLength={1000} value={d.descripcion} onChange={(e) => setD({ ...d, descripcion: e.target.value })} placeholder="Ej.: Suministro e instalación de equipo split, con tubería frigorífica, soporte y puesta en marcha" /></label>
+      <label className="text-xs font-semibold text-gris-600">Palabras para encontrarlo (opcional)<input className={entradaClase + ' mt-1 !py-2'} maxLength={500} value={d.palabras} onChange={(e) => setD({ ...d, palabras: e.target.value })} placeholder="Ej.: aire acondicionado, climatización, split" /></label>
+      <SelectorMostrar valor={d.mostrar} alCambiar={(v) => setD({ ...d, mostrar: v })} />
+      <div className="flex gap-2">
+        <Boton type="submit" className="!px-4 !py-2 text-sm" icono={<Check className="size-4" />} cargando={crear.isPending} disabled={!d.titulo.trim()}>Crear</Boton>
+        <Boton type="button" variante="suave" className="!px-3 !py-2" onClick={() => setAbierto(false)} aria-label="Cancelar"><X className="size-4" /></Boton>
+      </div>
+    </form>
+  )
+}
+
+function SelectorMostrar({ valor, alCambiar }: { valor: 'UNIFICADO' | 'DESGLOSADO'; alCambiar: (v: 'UNIFICADO' | 'DESGLOSADO') => void }) {
+  return (
+    <fieldset className="text-xs font-semibold text-gris-600">
+      <legend>Cómo lo ve el cliente en el presupuesto</legend>
+      <div className="mt-1 flex flex-wrap gap-x-5 gap-y-1 font-normal text-tinta">
+        <label className="flex items-center gap-1.5 text-sm"><input type="radio" checked={valor === 'UNIFICADO'} onChange={() => alCambiar('UNIFICADO')} /> Una sola partida (sin desglose)</label>
+        <label className="flex items-center gap-1.5 text-sm"><input type="radio" checked={valor === 'DESGLOSADO'} onChange={() => alCambiar('DESGLOSADO')} /> Desglosado (cada componente por separado)</label>
+      </div>
+    </fieldset>
+  )
+}
+
 function Fila({ t, alCambiar }: { t: TrabajoTipo; alCambiar: () => void }) {
   const [editando, setEditando] = useState(false)
   const [abierto, setAbierto] = useState(false)
   const [titulo, setTitulo] = useState(t.titulo)
   const [desc, setDesc] = useState(t.descripcion ?? '')
+  const [palabras, setPalabras] = useState(t.palabras ?? '')
+  const [mostrar, setMostrar] = useState(t.mostrar)
   const cambiar = useMutation({
-    mutationFn: () => api('trabajos-tipo/' + t.id, { metodo: 'PATCH', cuerpo: { titulo, descripcion: desc } }),
+    mutationFn: () => api('trabajos-tipo/' + t.id, { metodo: 'PATCH', cuerpo: { titulo, descripcion: desc, palabras, mostrar } }),
     onSuccess: () => { setEditando(false); toast.success('Guardado'); alCambiar() },
     onError: (e) => toast.error(mensaje(e)),
   })
-  const borrar = useMutation({ mutationFn: () => api('trabajos-tipo/' + t.id, { metodo: 'DELETE' }), onSuccess: () => { toast.success('Trabajo tipo eliminado'); alCambiar() }, onError: (e) => toast.error(mensaje(e)) })
+  const borrar = useMutation({ mutationFn: () => api('trabajos-tipo/' + t.id, { metodo: 'DELETE' }), onSuccess: () => { toast.success('Compuesto eliminado'); alCambiar() }, onError: (e) => toast.error(mensaje(e)) })
   const faltan = t.lineas.filter((l) => !l.disponible)
   const [anadiendo, setAnadiendo] = useState<'PRODUCTO' | 'SERVICIO' | null>(null)
   const cambiarLinea = useMutation({
@@ -68,9 +112,11 @@ function Fila({ t, alCambiar }: { t: TrabajoTipo; alCambiar: () => void }) {
       <li className="grid gap-2 px-5 py-4">
         <label className="text-xs font-semibold text-gris-600">Título<input className={entradaClase + ' mt-1 !py-2'} maxLength={200} value={titulo} onChange={(e) => setTitulo(e.target.value)} /></label>
         <label className="text-xs font-semibold text-gris-600">Descripción<textarea className={entradaClase + ' mt-1 min-h-20 !py-2'} maxLength={1000} value={desc} onChange={(e) => setDesc(e.target.value)} /></label>
+        <label className="text-xs font-semibold text-gris-600">Palabras para encontrarlo<input className={entradaClase + ' mt-1 !py-2'} maxLength={500} value={palabras} onChange={(e) => setPalabras(e.target.value)} placeholder="Ej.: aire acondicionado, split" /></label>
+        <SelectorMostrar valor={mostrar} alCambiar={setMostrar} />
         <div className="flex gap-2">
           <Boton className="!px-4 !py-2 text-sm" icono={<Check className="size-4" />} cargando={cambiar.isPending} disabled={!titulo.trim()} onClick={() => cambiar.mutate()}>Guardar</Boton>
-          <Boton variante="suave" className="!px-3 !py-2" onClick={() => { setEditando(false); setTitulo(t.titulo); setDesc(t.descripcion ?? '') }} aria-label="Cancelar"><X className="size-4" /></Boton>
+          <Boton variante="suave" className="!px-3 !py-2" onClick={() => { setEditando(false); setTitulo(t.titulo); setDesc(t.descripcion ?? ''); setPalabras(t.palabras ?? ''); setMostrar(t.mostrar) }} aria-label="Cancelar"><X className="size-4" /></Boton>
         </div>
       </li>
     )
@@ -81,7 +127,12 @@ function Fila({ t, alCambiar }: { t: TrabajoTipo; alCambiar: () => void }) {
         <div className="min-w-0 flex-1 basis-full [overflow-wrap:anywhere] sm:basis-[14rem]">
           <div className="font-semibold">{t.titulo}</div>
           {t.descripcion && <p className="mt-0.5 text-gris-500">{t.descripcion}</p>}
-          <div className="mt-1 text-xs text-gris-400">{t.lineas.length} componentes · {t.creado_por ? t.creado_por + ' · ' : ''}{fecha(t.created_at)}</div>
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gris-400">
+            <span className={clsx('rounded-full px-2 py-0.5 font-semibold', t.mostrar === 'UNIFICADO' ? 'bg-verde/10 text-verde' : 'bg-azul-50 text-azul-700')}>{t.mostrar === 'UNIFICADO' ? 'El cliente ve una sola partida' : 'El cliente ve el desglose'}</span>
+            <span>{t.lineas.length} componentes · {t.creado_por ? t.creado_por + ' · ' : ''}{fecha(t.created_at)}</span>
+            {t.palabras && <span>· se encuentra por: {t.palabras}</span>}
+          </div>
+          {t.lineas.length === 0 && <p className="mt-1 flex items-center gap-1 text-xs font-semibold text-amarillo-600"><AlertTriangle className="size-3.5" /> Sin componentes: ábrelo con «Ver componentes» y añade sus productos y servicios.</p>}
           {faltan.length > 0 && <p className="mt-1 flex items-center gap-1 text-xs font-semibold text-amarillo-600"><AlertTriangle className="size-3.5" /> {faltan.length === 1 ? 'Un componente ya no existe en el catálogo' : `${faltan.length} componentes ya no existen en el catálogo`}: se omitirán al usarlo.</p>}
         </div>
         {/* En el móvil el precio y los botones van en una fila debajo del título */}
@@ -133,6 +184,9 @@ function Componente({ l, unico, ocupado, alCambiar, alQuitar }: { l: TrabajoTipo
         <span className={clsx('min-w-0 flex-1 basis-48 leading-snug', !l.disponible && 'text-amarillo-600')}>{l.concepto}{!l.disponible && ' (ya no está en el catálogo)'}{l.libre && <span className="ml-1 rounded bg-gris-100 px-1.5 py-0.5 text-[10px] font-bold text-gris-500">LIBRE</span>}</span>
         <input aria-label="Cantidad" className={entradaClase + ' !w-20 !py-1 text-right'} inputMode="decimal" value={cant} onChange={(e) => setCant(e.target.value)} onBlur={guardarCant} onKeyDown={alTeclear(guardarCant)} />
         <input aria-label="Unidad" className={entradaClase + ' !w-16 !py-1'} maxLength={20} value={uni} onChange={(e) => setUni(e.target.value)} onBlur={guardarUni} onKeyDown={alTeclear(guardarUni)} />
+        <label className="flex shrink-0 items-center gap-1 text-xs text-gris-600" title="Marcado: se multiplica por la cantidad del compuesto. Sin marcar: va una sola vez (por ejemplo, un desplazamiento).">
+          <input type="checkbox" checked={l.proporcional} disabled={ocupado} onChange={(e) => alCambiar({ proporcional: e.target.checked })} /> × cantidad
+        </label>
         {l.libre && <input aria-label="Precio unitario (sin IVA)" className={entradaClase + ' !w-24 !py-1 text-right'} inputMode="decimal" value={precio} onChange={(e) => setPrecio(e.target.value)} onBlur={guardarPrecio} onKeyDown={alTeclear(guardarPrecio)} placeholder="€/ud" />}
         {/* Importe y botones juntos, a la derecha: en el móvil no se descuelgan en líneas sueltas */}
         <div className="ml-auto flex items-center gap-1">

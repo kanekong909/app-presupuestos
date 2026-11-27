@@ -141,7 +141,9 @@ export interface Presupuesto {
   /** Las reglas que se le pasaron a la IA al calcular (null = presupuesto anterior, que no lo guardó). */
   reglas_usadas?: { nombre: string; condicion: string; accion: string }[] | null
   servicio_clim_codigo?: string | null
-  condiciones_pago?: { modalidad: string; plazos: { porcentaje: number; cuando: string; importe: number; texto: string }[]; nota: string | null } | null
+  condiciones_pago?: { modalidad: string; plazos: { porcentaje: number; cuando: string; importe: number; texto: string }[]; nota: string | null; predeterminada?: boolean } | null
+  /** La cuenta a la que se paga (Ajustes), para el PDF. */
+  datos_bancarios?: { titular: string; iban: string } | null
   dni?: string | null
   calle?: string | null
   piso?: string | null
@@ -190,6 +192,14 @@ export interface Candidato {
   /** «web»: sacado ahora de la web de Novelec; «catalogo»: ya estaba guardado. */
   origen?: 'web' | 'catalogo'
   imagen?: string | null
+  /** Con IVA o sin IVA: lo que dice el precio. */
+  iva_incluido?: boolean
+  /** El día en que se guardó el precio («AAAA-MM-DD»). */
+  precio_fecha?: string | null
+  /** La marca (guardada o leída del nombre: «marca_deducida»). */
+  marca?: string | null
+  marca_deducida?: boolean
+  descripcion?: string | null
 }
 
 /** Algo que un técnico ha corregido (lo que la IA hizo y lo que se dejó). */
@@ -221,6 +231,9 @@ export interface ServicioBase {
   modo_precio: string
   palabras_clave: string
   notas_ia: string
+  /** Cuándo se subió y cuándo se tocó por última vez («AAAA-MM-DD HH:MM:SS»). */
+  creado?: string | null
+  modificado?: string | null
   lleva_material: boolean
   estado: 'ACTIVO' | 'INACTIVO'
 }
@@ -239,14 +252,19 @@ export interface ConflictoRegla { regla_id: number; nombre: string; condicion: s
 export interface Fijado { id: number; concepto: string; tipo: 'producto' | 'servicio'; referencia_id: number; nombre: string; creado_por: string | null; created_at: string }
 
 /** Una partida unificada guardada para reutilizarla. «importe» y los de las líneas son los precios de hoy. */
+/** Un compuesto (antes «trabajo tipo»): receta de varios productos y/o servicios que se mete de una vez en un presupuesto. */
 export interface TrabajoTipo {
   id: number
   titulo: string
   descripcion: string | null
+  /** UNIFICADO = el cliente lo ve como una sola partida; DESGLOSADO = cada componente como una línea. */
+  mostrar: 'UNIFICADO' | 'DESGLOSADO'
+  /** Palabras para encontrarlo («aire acondicionado, split»). */
+  palabras: string
   creado_por: string | null
   created_at: string
   importe: number
-  lineas: { id: number; tipo: 'PRODUCTO' | 'SERVICIO'; concepto: string; cantidad: number; unidad: string | null; libre: boolean; precio_unitario: number | null; disponible: boolean; importe: number }[]
+  lineas: { id: number; proporcional: boolean; tipo: 'PRODUCTO' | 'SERVICIO'; concepto: string; cantidad: number; unidad: string | null; libre: boolean; precio_unitario: number | null; disponible: boolean; importe: number }[]
 }
 
 /** Una nota de la biblioteca (Admin › Notas). */
@@ -262,4 +280,13 @@ export interface ServicioClimDetalle {
   cliente: { id: number; nombre: string; telefono: string; email: string; direccion: string; dni: string; calle: string; piso: string; codigo_postal: string; ciudad: string; provincia: string } | null
   visitas: { tecnico: string; fecha: string | null; diagnostico: string; trabajo: string; observaciones: string; evidencias: { tipo: 'foto' | 'video'; url: string | null }[] }[]
   presupuestos: { id: number; numero: string }[]
+}
+
+/** La ayuda para poner el código de un servicio nuevo (según la línea y el nombre). */
+export interface SugerenciaServicio {
+  prefijo: string
+  sugerido: { codigo: string; segmento: string; origen: 'parecidos' | 'iniciales' } | null
+  tipos: { segmento: string; total: number; ejemplo: string; siguiente: string }[]
+  parecidos: { codigo: string; nombre: string }[]
+  repetido: { codigo: string; nombre: string } | null
 }

@@ -20,7 +20,7 @@ import { TrabajosTipo } from './admin/TrabajosTipo'
 import { Sinonimos } from './admin/Sinonimos'
 
 type Pestana = 'usuarios' | 'servicios' | 'productos' | 'sinonimos' | 'reglas' | 'trabajos' | 'notas' | 'actividad' | 'correcciones' | 'ajustes'
-const PESTANAS = [['usuarios', 'Usuarios', Users], ['servicios', 'Servicios', Wrench], ['productos', 'Productos', Package], ['sinonimos', 'Sinónimos', BookA], ['reglas', 'Reglas', ScrollText], ['trabajos', 'Trabajos tipo', Bookmark], ['notas', 'Notas', StickyNote], ['correcciones', 'Correcciones', ClipboardCheck], ['actividad', 'Actividad', Activity], ['ajustes', 'Ajustes', Settings2]] as const
+const PESTANAS = [['usuarios', 'Usuarios', Users], ['servicios', 'Servicios', Wrench], ['productos', 'Productos', Package], ['sinonimos', 'Sinónimos', BookA], ['reglas', 'Reglas', ScrollText], ['trabajos', 'Compuestos', Bookmark], ['notas', 'Notas', StickyNote], ['correcciones', 'Correcciones', ClipboardCheck], ['actividad', 'Actividad', Activity], ['ajustes', 'Ajustes', Settings2]] as const
 const mensaje = (e: unknown) => (e instanceof ErrorApi ? e.message : 'No se ha podido hacer.')
 
 export function Admin() {
@@ -170,6 +170,11 @@ const AJUSTES: Record<string, { texto: string; ayuda: string; editable: boolean 
   iva_general: { texto: 'IVA general', ayuda: '0.21 = 21 %', editable: true },
   confianza_automatica: { texto: 'Confianza para aceptar sola', ayuda: 'De 0 a 100. Por encima, la línea sale como «correcta»', editable: true },
   confianza_revision: { texto: 'Confianza mínima para proponer', ayuda: 'Entre este valor y el anterior, la línea sale «por revisar»; por debajo, «no encontrada»', editable: true },
+  marcas_preferidas_ele: { texto: 'Marcas preferidas en electricidad', ayuda: 'Separadas por comas (Schneider, Resi9…). En el material eléctrico suben en la búsqueda y la IA las elige antes, aunque sean de otro proveedor', editable: true },
+  pago_anticipo: { texto: 'Anticipo de la forma de pago predeterminada (%)', ayuda: '60 = 60 % al iniciar los trabajos y el 40 % restante al terminar. Es la que llevan los presupuestos si no se elige otra', editable: true },
+  pago_nota: { texto: 'Texto de la forma de pago', ayuda: 'Sale en el PDF debajo de los pagos', editable: true },
+  banco_titular: { texto: 'Titular de la cuenta', ayuda: 'Sale en el PDF como «Datos bancarios»', editable: true },
+  banco_iban: { texto: 'IBAN', ayuda: 'La cuenta a la que se paga. Vacío = no sale en el PDF', editable: true },
   version_motor: { texto: 'Versión del motor', ayuda: 'Solo informativo', editable: false },
 }
 
@@ -207,8 +212,8 @@ function FilaAjuste({ clave, valor, alGuardar }: { clave: string; valor: string;
   return (
     <div className="flex flex-wrap items-center gap-3 px-5 py-4">
       <div className="min-w-0 flex-1 basis-60"><div className="font-semibold">{info.texto}</div><div className="text-xs text-gris-500">{info.ayuda}</div></div>
-      <input className={entradaClase + ' !w-40 !py-2'} value={v} disabled={!info.editable} onChange={(e) => setV(e.target.value)} aria-label={info.texto} />
-      {info.editable && <Boton variante="secundario" className="!px-4 !py-2 text-sm" disabled={v === valor || !v.trim()} cargando={guardar.isPending} onClick={() => guardar.mutate()}>Guardar</Boton>}
+      <input className={entradaClase + (clave === 'pago_nota' ? ' !w-full' : ['marcas_preferidas_ele', 'banco_titular', 'banco_iban'].includes(clave) ? ' !w-72' : ' !w-40') + ' !py-2'} value={v} disabled={!info.editable} onChange={(e) => setV(e.target.value)} aria-label={info.texto} />
+      {info.editable && <Boton variante="secundario" className="!px-4 !py-2 text-sm" disabled={v === valor || (!v.trim() && !['pago_nota', 'banco_titular', 'banco_iban'].includes(clave))} cargando={guardar.isPending} onClick={() => guardar.mutate()}>Guardar</Boton>}
     </div>
   )
 }

@@ -200,9 +200,10 @@ export function Documento() {
             </section>
 
             {/* ---- forma de pago ---- */}
-            {p.condiciones_pago && (
+            {(p.condiciones_pago || p.datos_bancarios) && (
               <section className="mt-6 break-inside-avoid">
                 <div className="mb-1.5 text-[10px] font-bold uppercase tracking-[0.12em] text-gris-400">Forma de pago</div>
+                {p.condiciones_pago && <>
                 <table className="w-full border-collapse text-sm">
                   <tbody>
                     {p.condiciones_pago.plazos.map((pl, i) => (
@@ -216,6 +217,13 @@ export function Documento() {
                   </tbody>
                 </table>
                 <p className="mt-1 text-[11px] text-gris-500">Importes con IVA incluido.{p.condiciones_pago.nota ? ' ' + p.condiciones_pago.nota : ''}</p>
+                </>}
+                {p.datos_bancarios && (
+                  <div className="mt-2.5 rounded-md border border-gris-200 px-3 py-2 text-[13px] leading-snug">
+                    <div><span className="font-bold">Datos bancarios:</span> {p.datos_bancarios.titular}</div>
+                    <div><span className="font-bold">IBAN:</span> <span className="cifras tracking-wide">{p.datos_bancarios.iban}</span></div>
+                  </div>
+                )}
               </section>
             )}
 

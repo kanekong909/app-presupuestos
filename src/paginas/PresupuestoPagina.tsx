@@ -1,8 +1,8 @@
 // UN PRESUPUESTO — primero se confirma lo que ha entendido la IA (borrador); después se revisan y corrigen las líneas.
 import { clsx } from 'clsx'
 import { AnimatePresence, motion } from 'motion/react'
-import { AlertTriangle, ArrowLeft, ClipboardList, ScrollText, Check, CheckCircle2, ChevronDown, FileText, Bookmark, Layers, HelpCircle, Package, Pencil, Pin, Plus, PlusCircle, RefreshCw, Repeat2, Search, Trash2, Undo2, Wrench, X } from 'lucide-react'
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { AlertTriangle, ArrowLeft, ArrowLeftRight, ClipboardCheck, ClipboardCopy, ClipboardList, ScrollText, Check, CheckCircle2, ChevronDown, FileText, Bookmark, Layers, HelpCircle, Package, Pencil, Pin, Plus, PlusCircle, RefreshCw, Repeat2, Search, Trash2, Undo2, Wrench, X } from 'lucide-react'
+import { useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -18,7 +18,7 @@ import { FormServicio } from './admin/Servicios'
 import { useSesion } from '../lib/sesion'
 import { EstadoLineaChip, EstadoPresupuestoChip, Trabajando, nombreEstadoPresupuesto } from '../componentes/estados'
 import { NumeroAnimado } from '../componentes/NumeroAnimado'
-import { api, ErrorApi, ESTADOS_PRESUPUESTO, LINEAS_SERVICIO, type Alternativa, type Candidato, type Nota, type NotaPresupuesto, type Grupo, type Linea, type Presupuesto, type TrabajoTipo, type Requerimiento, type ServicioBase } from '../lib/api'
+import { api, ErrorApi, ESTADOS_PRESUPUESTO, LINEAS_SERVICIO, type Alternativa, type Candidato, type Nota, type NotaPresupuesto, type Grupo, type Linea, type Presupuesto, type Proveedor, type TrabajoTipo, type Requerimiento, type ServicioBase } from '../lib/api'
 import { cantidad, eur, fecha } from '../lib/formato'
 
 export function PresupuestoPagina() {
@@ -38,6 +38,13 @@ export function PresupuestoPagina() {
   const accion = (ruta: string, cuerpo?: unknown, metodo: 'POST' | 'PATCH' = 'POST') => api<{ presupuesto: Presupuesto }>(`presupuestos/${id}/${ruta}`, { metodo, cuerpo })
 
   const editar = useMutation({ mutationFn: (cambio: string) => accion('editar', { cambio }), onSuccess: (r) => { alResponder(r); toast.success('Interpretación actualizada') }, onError: alFallar, onSettled: () => setTrabajando(null) })
+  const [quitando, setQuitando] = useState<{ id: number | string; concepto: string; tipo: string } | null>(null)
+  const [repetirTipo, setRepetirTipo] = useState<{ trabajoId: number; cantidad: number; mensaje: string } | null>(null)
+  const quitarReq = useMutation({
+    mutationFn: (rid: number | string) => api<{ presupuesto: Presupuesto }>(`presupuestos/${id}/requerimientos/${rid}`, { metodo: 'DELETE' }),
+    onSuccess: (r) => { alResponder(r); setQuitando(null); toast.success('Quitado de la lista') },
+    onError: alFallar,
+  })
   const confirmar = useMutation({ mutationFn: () => accion('confirmar'), onSuccess: (r) => { alResponder(r); toast.success('Presupuesto calculado') }, onError: alFallar, onSettled: () => setTrabajando(null) })
   const recalcular = useMutation({ mutationFn: () => accion('recalcular'), onSuccess: (r) => { alResponder(r); toast.success('Presupuesto recalculado') }, onError: alFallar, onSettled: () => setTrabajando(null) })
   const estado = useMutation({ mutationFn: (e: string) => accion('estado', { estado: e }), onSuccess: alResponder, onError: alFallar })
@@ -62,13 +69,17 @@ export function PresupuestoPagina() {
   const [eligiendoTipo, setEligiendoTipo] = useState(false)
   const guardarTipo = useMutation({
     mutationFn: (gid: number) => api(`presupuestos/${id}/grupos/${gid}/guardar-tipo`, { metodo: 'POST' }),
-    onSuccess: () => toast.success('Guardado como trabajo tipo (Admin › Trabajos tipo)'),
+    onSuccess: () => toast.success('Guardado como compuesto (Admin › Compuestos)'),
     onError: alFallar,
   })
   const aplicarTipo = useMutation({
-    mutationFn: (trabajoId: number) => api<{ presupuesto: Presupuesto; omitidas: string[] }>(`presupuestos/${id}/trabajo-tipo`, { metodo: 'POST', cuerpo: { trabajo_id: trabajoId } }),
-    onSuccess: (r) => { alResponder(r); setEligiendoTipo(false); toast.success(r.omitidas.length ? `Añadido, pero se omitió lo que ya no está en el catálogo: ${r.omitidas.join('; ')}` : 'Trabajo tipo añadido') },
-    onError: alFallar,
+    mutationFn: ({ trabajoId, repetir, cantidad = 1 }: { trabajoId: number; repetir?: boolean; cantidad?: number }) => api<{ presupuesto: Presupuesto; omitidas: string[] }>(`presupuestos/${id}/trabajo-tipo`, { metodo: 'POST', cuerpo: { trabajo_id: trabajoId, repetir: !!repetir, cantidad } }),
+    onSuccess: (r) => { alResponder(r); setEligiendoTipo(false); setAnadiendo(null); toast.success(r.omitidas.length ? `Añadido, pero se omitió lo que ya no está en el catálogo: ${r.omitidas.join('; ')}` : 'Compuesto añadido') },
+    onError: (e, v) => {
+      // ya hay una partida igual: se pregunta antes de duplicarla
+      if (e instanceof ErrorApi && e.status === 409 && e.message.startsWith('Ya hay una partida')) setRepetirTipo({ trabajoId: v.trabajoId, cantidad: v.cantidad ?? 1, mensaje: e.message })
+      else alFallar(e)
+    },
   })
   const editarGrupo = useMutation({
     mutationFn: ({ gid, cambios }: { gid: number; cambios: Record<string, unknown> }) => api<{ presupuesto: Presupuesto }>(`presupuestos/${id}/grupos/${gid}`, { metodo: 'PATCH', cuerpo: cambios }),
@@ -78,6 +89,11 @@ export function PresupuestoPagina() {
   const separar = useMutation({
     mutationFn: (gid: number) => api<{ presupuesto: Presupuesto }>(`presupuestos/${id}/grupos/${gid}`, { metodo: 'DELETE' }),
     onSuccess: (r) => { alResponder(r); toast.success('Partidas separadas: cada línea vuelve a verse por separado') },
+    onError: alFallar,
+  })
+  const eliminarGrupo = useMutation({
+    mutationFn: (gid: number) => api<{ presupuesto: Presupuesto }>(`presupuestos/${id}/grupos/${gid}?eliminar=1`, { metodo: 'DELETE' }),
+    onSuccess: (r) => { alResponder(r); toast.success('Partida eliminada') },
     onError: alFallar,
   })
   const [anadiendo, setAnadiendo] = useState<'PRODUCTO' | 'SERVICIO' | null>(null)
@@ -102,11 +118,24 @@ export function PresupuestoPagina() {
   return (
     <div>
       <Trabajando visible={trabajando !== null} mensajes={trabajando ?? ['Trabajando…']} />
+      <Confirmar abierto={quitando !== null} titulo={quitando?.tipo === 'servicio' ? '¿Quitar este servicio?' : '¿Quitar este material?'} icono={<Trash2 className="size-6" />} tono="peligro"
+        textoConfirmar="Sí, quitar" cargando={quitarReq.isPending} alCancelar={() => setQuitando(null)} alConfirmar={() => quitando && quitarReq.mutate(quitando.id)}>
+        <p>Se quita <strong>«{quitando?.concepto}»</strong> de lo entendido y no entrará en el presupuesto.</p>
+        <p className="mt-2 text-gris-500">Si está mal pero sí hace falta, mejor pulsa «No es correcto» y explica qué es.</p>
+      </Confirmar>
+      <Confirmar abierto={repetirTipo !== null} titulo="Esta partida ya está en el presupuesto" icono={<Layers className="size-6" />}
+        textoConfirmar="Sí, añadirla otra vez" cargando={aplicarTipo.isPending} alCancelar={() => setRepetirTipo(null)} alConfirmar={() => { if (repetirTipo) { aplicarTipo.mutate({ trabajoId: repetirTipo.trabajoId, cantidad: repetirTipo.cantidad, repetir: true }); setRepetirTipo(null) } }}>
+        <p>{repetirTipo?.mensaje}</p>
+        <p className="mt-2 text-gris-500">Si es a propósito (por ejemplo, dos cuadros), añádela. Si ha sido sin querer, pulsa Cancelar y no se añade nada.</p>
+      </Confirmar>
       <div className="flex items-center justify-between">
         <Link to="/presupuestos" className="inline-flex items-center gap-1.5 text-sm font-semibold text-gris-500 hover:text-azul-600"><ArrowLeft className="size-4" /> Presupuestos</Link>
+        <div className="flex items-center gap-1">
+        <CopiarInforme id={p.id} />
         {(usuario?.rol === 'admin' || (p.estado !== 'ENVIADO' && p.estado !== 'ACEPTADO')) && (
           <BorrarConfirmando texto="Eliminar presupuesto" textoSeguro="¿Seguro? Eliminar" cargando={eliminar.isPending} alBorrar={() => eliminar.mutate()} />
         )}
+        </div>
       </div>
 
       {/* ---- cabecera ---- */}
@@ -129,27 +158,39 @@ export function PresupuestoPagina() {
 
       {/* ---- lo que ha entendido la IA ---- */}
       <Tarjeta className="mt-6 overflow-hidden">
-        <div className="border-b border-gris-100 bg-azul-50/60 px-5 py-3 sm:px-7"><Etiqueta className="text-azul-600">{confirmado ? 'Lo que se entendió' : 'He entendido lo siguiente'}</Etiqueta></div>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gris-100 bg-azul-50/60 px-5 py-3 sm:px-7">
+          <Etiqueta className="text-azul-600">{confirmado ? 'Lo que se entendió' : 'He entendido lo siguiente'}</Etiqueta>
+          {!confirmado && <NoEsCorrecto ocupado={editar.isPending} alEnviar={(t) => { setTrabajando(['Aplicando tu corrección…', 'Volviendo a interpretar…']); editar.mutate('La interpretación no es correcta. ' + t) }} />}
+        </div>
         <div className="p-5 sm:p-7">
-          <p className="whitespace-pre-line leading-relaxed">{p.resumen_interpretado || 'Sin resumen.'}</p>
+          <ResumenCorto texto={p.resumen_interpretado || 'Sin resumen.'} />
 
           {interp && interp.requerimientos.length > 0 && (
-            <div className="mt-5 grid gap-4 lg:grid-cols-2 lg:gap-6">
-              {([['producto', 'Material', Package, 'text-azul-600'], ['servicio', 'Servicios', Wrench, 'text-amarillo-600']] as const).map(([tipo, titulo, Icono, tinta]) => {
+            <div className="mt-5 grid items-start gap-4 lg:grid-cols-2">
+              {([['producto', 'Material', Package, 'text-azul-700', 'bg-azul-50', 'text-azul-500'], ['servicio', 'Servicios', Wrench, 'text-amarillo-600', 'bg-amarillo-100/60', 'text-amarillo-600']] as const).map(([tipo, titulo, Icono, tinta, fondo, icono]) => {
                 const reqs = interp.requerimientos.filter((r) => r.tipo === tipo)
                 if (reqs.length === 0) return null
                 return (
-                  <div key={tipo}>
-                    <div className={clsx('mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide', tinta)}><Icono className="size-3.5" /> {titulo} <span className="opacity-60">· {reqs.length}</span></div>
-                    <div className="flex flex-wrap gap-2">
-                      {reqs.map((r) => (
-                        <span key={r.id} className="inline-flex items-center gap-2 rounded-xl border border-gris-200 bg-gris-50 px-3 py-2 text-sm">
-                          <Icono className={clsx('size-4 shrink-0', tipo === 'producto' ? 'text-azul-500' : 'text-amarillo-600')} />
-                          <span className="font-medium">{r.concepto}</span>
-                          {r.cantidad !== null && <span className="cifras whitespace-nowrap rounded-md bg-white px-1.5 py-0.5 text-xs font-bold text-gris-600">{cantidad(r.cantidad)} {r.unidad}</span>}
-                        </span>
-                      ))}
+                  <div key={tipo} className="overflow-hidden rounded-2xl border border-gris-200 bg-white">
+                    <div className={clsx('flex items-center gap-2 px-4 py-2.5 text-xs font-bold uppercase tracking-wide', fondo, tinta)}>
+                      <Icono className="size-4" /> {titulo}
+                      <span className="ml-auto rounded-full bg-white/80 px-2 py-0.5 text-[11px] text-gris-600">{reqs.length}</span>
                     </div>
+                    <ul className="divide-y divide-gris-100">
+                      {reqs.map((r) => (
+                        <li key={r.id} className="flex items-start gap-3 px-4 py-2.5 text-sm">
+                          <span className={clsx('mt-1.5 size-1.5 shrink-0 rounded-full bg-current', icono)} aria-hidden />
+                          <span className="min-w-0 flex-1 leading-snug [overflow-wrap:anywhere]">{r.concepto}</span>
+                          {r.cantidad !== null && <span className="cifras shrink-0 whitespace-nowrap rounded-md bg-gris-100 px-2 py-0.5 text-xs font-bold text-gris-700">{cantidad(r.cantidad)} {r.unidad}</span>}
+                          {!confirmado && (
+                            <button type="button" className="-my-0.5 shrink-0 rounded-md p-1 text-gris-400 transition hover:bg-rojo/10 hover:text-rojo disabled:opacity-40" disabled={quitarReq.isPending}
+                              onClick={() => setQuitando({ id: r.id, concepto: r.concepto, tipo: r.tipo })} aria-label={'Quitar ' + r.concepto} title="Quitar de la lista">
+                              <Trash2 className="size-4" />
+                            </button>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
                   </div>
                 )
               })}
@@ -217,14 +258,16 @@ export function PresupuestoPagina() {
               <select id="estado" value={p.estado} onChange={(e) => estado.mutate(e.target.value)} className="rounded-xl border border-gris-200 bg-white px-3 py-2 text-sm font-semibold">
                 {ESTADOS_PRESUPUESTO.map((e) => <option key={e} value={e}>{nombreEstadoPresupuesto(e)}</option>)}
               </select>
-              {confirmado && <Boton variante="suave" className="!px-4 !py-2 text-sm" icono={<Bookmark className="size-4" />} onClick={() => setEligiendoTipo(true)}>Trabajo tipo</Boton>}
+              {confirmado && <Boton variante="suave" className="!px-4 !py-2 text-sm" icono={<Bookmark className="size-4" />} onClick={() => setEligiendoTipo(true)}>Compuesto</Boton>}
               {confirmado && <Boton variante={seleccion ? 'principal' : 'suave'} className="!px-4 !py-2 text-sm" icono={<Layers className="size-4" />} onClick={() => setSeleccion(seleccion ? null : [])}>{seleccion ? 'Cancelar unificar' : 'Unificar partidas'}</Boton>}
+              <CopiarInforme id={p.id} compacto />
               <Boton variante="secundario" className="!px-4 !py-2 text-sm" icono={<RefreshCw className="size-4" />} cargando={recalcular.isPending}
                 onClick={() => { setTrabajando(['Buscando de nuevo…', 'Recalculando precios…']); recalcular.mutate() }}>Recalcular</Boton>
             </div>
           </div>
 
           <ReglasUsadas reglas={p.reglas_usadas} />
+          <PorRevisar lineas={p.lineas} />
 
           {seleccion && (
             <div className="mb-4 rounded-xl border border-azul-200 bg-azul-50 px-4 py-3 text-sm text-azul-700">
@@ -237,11 +280,12 @@ export function PresupuestoPagina() {
                 <div className="flex items-center gap-2 font-display font-bold text-verde"><Layers className="size-[18px]" /> Partidas unificadas <span className="text-xs font-semibold opacity-70">· {p.grupos.length} · así las ve el cliente</span></div>
                 <div className="cifras text-sm font-bold text-verde">{eur(p.grupos.reduce((s, g) => s + g.importe, 0))}</div>
               </div>
+              <PartidasRepetidas grupos={p.grupos} presupuestoId={p.id} />
               <div className="flex flex-col gap-3">
                 {p.grupos.map((g) => (
-                  <GrupoUnificado key={g.id} g={g} guardando={editarGrupo.isPending || separar.isPending}
+                  <GrupoUnificado key={g.id} g={g} guardando={editarGrupo.isPending || separar.isPending || eliminarGrupo.isPending}
                     alGuardarTipo={usuario?.rol === 'admin' ? () => guardarTipo.mutate(g.id) : undefined}
-                    alEditar={(cambios) => editarGrupo.mutate({ gid: g.id, cambios })} alSeparar={() => separar.mutate(g.id)}>
+                    alEditar={(cambios) => editarGrupo.mutate({ gid: g.id, cambios })} alSeparar={() => separar.mutate(g.id)} alEliminar={() => eliminarGrupo.mutate(g.id)}>
                     {g.lineas.map((lid) => p.lineas.find((x) => x.id === lid)).filter((x): x is Linea => !!x).map((l) => (
                       <FilaLinea key={l.id} l={l} req={interp?.requerimientos.find((r) => r.id === l.requerimiento_id)} esAdmin={usuario?.rol === 'admin'} guardando={linea.isPending && linea.variables?.lineaId === l.id}
                         alCambiar={(cambios) => linea.mutate({ lineaId: l.id, cambios })} alFijar={() => fijar.mutate(l.id)} />
@@ -263,7 +307,7 @@ export function PresupuestoPagina() {
                     <div className={clsx('cifras text-sm font-bold', tinta)}>{eur(suma)}</div>
                   </div>
                 </div>
-                {anadiendo === tipo && <AnadirLinea tipo={tipo} ocupado={anadir.isPending} alCerrar={() => setAnadiendo(null)} alAnadir={(c) => anadir.mutate(c)} />}
+                {anadiendo === tipo && <AnadirLinea tipo={tipo} ocupado={anadir.isPending || aplicarTipo.isPending} alCerrar={() => setAnadiendo(null)} alAnadir={(c) => anadir.mutate(c)} alCompuesto={(tid, cantidad) => aplicarTipo.mutate({ trabajoId: tid, cantidad })} />}
                 {lineas.length === 0 && anadiendo !== tipo && <p className="rounded-xl border border-dashed border-gris-200 px-4 py-3 text-sm text-gris-400">Todavía no hay líneas aquí. Pulsa «Añadir línea» para incluir {tipo === 'PRODUCTO' ? 'material' : 'un servicio'}.</p>}
                 <div className="flex flex-col gap-3">
                   <AnimatePresence initial={false}>
@@ -284,7 +328,7 @@ export function PresupuestoPagina() {
               </div>
             </div>
           )}
-          {eligiendoTipo && <ElegirTrabajoTipo ocupado={aplicarTipo.isPending} alCerrar={() => setEligiendoTipo(false)} alElegir={(tid) => aplicarTipo.mutate(tid)} />}
+          {eligiendoTipo && <ElegirTrabajoTipo ocupado={aplicarTipo.isPending} alCerrar={() => setEligiendoTipo(false)} alElegir={(tid, cantidad) => aplicarTipo.mutate({ trabajoId: tid, cantidad })} />}
           {unificando && seleccion && (
             <UnificarModal presupuestoId={p.id} ids={seleccion} lineas={p.lineas} alCerrar={() => setUnificando(false)}
               alHecho={(r) => { alResponder(r); setUnificando(false); setSeleccion(null); toast.success('Partidas unificadas') }} />
@@ -437,6 +481,68 @@ function NotasPresupuesto({ p, alCambiar }: { p: Presupuesto; alCambiar: (r: { p
   )
 }
 
+/** Intenta copiar un texto de las dos maneras que conocen los navegadores. Devuelve si lo ha conseguido. */
+async function copiarTexto(texto: string): Promise<boolean> {
+  try { if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(texto); return true } } catch { /* se prueba la otra */ }
+  try {
+    const caja = document.createElement('textarea')
+    caja.value = texto; caja.style.position = 'fixed'; caja.style.opacity = '0'
+    document.body.appendChild(caja); caja.select()
+    const ok = document.execCommand('copy')
+    caja.remove()
+    return ok
+  } catch { return false }
+}
+
+/**
+ * Copia al portapapeles TODO lo del presupuesto (pedido, lo que entendió la IA, cada línea, cambios, totales, reglas, actividad) para pegarlo en el chat.
+ * Se pide al servidor en cada clic, así siempre es lo de ahora. Si el navegador no deja copiar solo, se enseña el texto ya seleccionado para copiarlo con Ctrl+C.
+ */
+function CopiarInforme({ id, compacto }: { id: number; compacto?: boolean }) {
+  const [estado, setEstado] = useState<'reposo' | 'copiando' | 'copiado'>('reposo')
+  const [manual, setManual] = useState<string | null>(null)
+  const avisar = (texto: string) => {
+    setEstado('copiado')
+    toast.success('Informe copiado: pégalo en el chat', { description: `${texto.length.toLocaleString('es-ES')} caracteres, con lo que hay ahora en el presupuesto` })
+    setTimeout(() => setEstado('reposo'), 2500)
+  }
+  const copiar = async () => {
+    setEstado('copiando')
+    const respuesta = api<{ texto: string }>(`presupuestos/${id}/informe`).then((r) => r.texto)
+    let texto = ''
+    try {
+      if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+        // El portapapeles se rellena con una promesa: así el navegador lo permite aunque la respuesta tarde un momento
+        await navigator.clipboard.write([new ClipboardItem({ 'text/plain': respuesta.then((t) => { texto = t; return new Blob([t], { type: 'text/plain' }) }) })])
+        return avisar(texto)
+      }
+    } catch { /* se sigue con el otro camino */ }
+    try { texto = texto || await respuesta } catch (e) { setEstado('reposo'); return void toast.error(e instanceof ErrorApi ? e.message : 'No se ha podido preparar el informe. Prueba otra vez.') }
+    if (await copiarTexto(texto)) return avisar(texto)
+    setEstado('reposo')
+    setManual(texto)   // el navegador no deja copiar solo: se enseña para copiarlo a mano
+  }
+  const icono = estado === 'copiado' ? <Check className="size-4 text-verde" /> : <ClipboardCopy className="size-4" />
+  const texto = estado === 'copiado' ? 'Copiado' : 'Copiar informe'
+  return (
+    <>
+      {compacto
+        ? <Boton variante="suave" className="!px-3 !py-2 text-sm" icono={icono} cargando={estado === 'copiando'} onClick={copiar} title="Copia todo lo de este presupuesto para pegarlo en el chat" aria-label="Copiar el informe del presupuesto"><span className="max-xl:hidden">{texto}</span></Boton>
+        : <Boton variante="suave" className="!px-3 !py-1.5 text-sm" icono={icono} cargando={estado === 'copiando'} onClick={copiar} title="Copia todo lo de este presupuesto para pegarlo en el chat">{texto}</Boton>}
+      {manual !== null && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-azul-900/50 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Informe del presupuesto" onClick={() => setManual(null)}>
+          <div className="flex max-h-[88vh] w-full max-w-2xl flex-col rounded-2xl bg-white p-4 shadow-flota sm:p-5" onClick={(e) => e.stopPropagation()}>
+            <h2 className="font-display text-lg font-bold">Copia el informe</h2>
+            <p className="mt-1 text-sm text-gris-500">El navegador no ha dejado copiarlo solo. El texto está seleccionado: pulsa <strong>Ctrl+C</strong> (o «Copiar» en el móvil) y pégalo en el chat.</p>
+            <textarea autoFocus readOnly value={manual} onFocus={(e) => e.currentTarget.select()} className="mt-3 min-h-64 flex-1 resize-none rounded-xl border border-gris-200 bg-gris-50 p-3 font-mono text-xs" aria-label="Texto del informe" />
+            <div className="mt-3 flex justify-end"><Boton onClick={() => setManual(null)} className="!px-4 !py-2 text-sm">Cerrar</Boton></div>
+          </div>
+        </div>
+      )}
+    </>
+  )
+}
+
 /** Las reglas de la empresa que se le pasaron a la IA al calcular este presupuesto (plegable). Las que de verdad aplicó a una línea salen marcadas en esa línea. */
 function ReglasUsadas({ reglas }: { reglas?: { nombre: string; condicion: string; accion: string }[] | null }) {
   const [abierto, setAbierto] = useState(false)
@@ -488,7 +594,9 @@ function Pagos({ p, alGuardar }: { p: Presupuesto; alGuardar: (r: { presupuesto:
         )}
       </div>
       <CondicionesPago valor={valor} onChange={setValor} total={p.total} prefijo="pres-pago" />
-      {!valor && <p className="mt-2 text-xs text-gris-500">Elige una opción para que el PDF muestre cuánto se paga y cuándo.</p>}
+      {!valor && <p className="mt-2 text-xs text-gris-500">Sin forma de pago: el PDF no dirá cuánto se paga ni cuándo. Elige una opción para ponerla.</p>}
+      {p.condiciones_pago?.predeterminada && !cambiado && <p className="mt-2 text-xs text-gris-500">Es la forma de pago predeterminada (se cambia en Admin › Ajustes). Si este cliente paga de otra manera, elígela aquí y guárdala.</p>}
+      {p.datos_bancarios && <p className="mt-2 text-xs text-gris-600"><span className="font-semibold">Se paga a:</span> {p.datos_bancarios.titular} · IBAN {p.datos_bancarios.iban}</p>}
     </Tarjeta>
   )
 }
@@ -515,10 +623,11 @@ function Editar({ alEnviar, ocupado }: { alEnviar: (texto: string) => void; ocup
 }
 
 /** Una partida unificada: lo que ve el cliente (título, descripción, importe) y, desplegable, el desglose original. */
-function GrupoUnificado({ g, guardando, alEditar, alSeparar, alGuardarTipo, children }: { g: Grupo; guardando: boolean; alEditar: (c: Record<string, unknown>) => void; alSeparar: () => void; alGuardarTipo?: () => void; children: ReactNode }) {
+function GrupoUnificado({ g, guardando, alEditar, alSeparar, alEliminar, alGuardarTipo, children }: { g: Grupo; guardando: boolean; alEditar: (c: Record<string, unknown>) => void; alSeparar: () => void; alEliminar: () => void; alGuardarTipo?: () => void; children: ReactNode }) {
   const [editando, setEditando] = useState(false)
   const [abierto, setAbierto] = useState(false)
   const [separando, setSeparando] = useState(false)
+  const [eliminando, setEliminando] = useState(false)
   const [t, setT] = useState(g.titulo)
   const [d, setD] = useState(g.descripcion)
   return (
@@ -545,11 +654,17 @@ function GrupoUnificado({ g, guardando, alEditar, alSeparar, alGuardarTipo, chil
         <div className="mt-3 flex flex-wrap gap-1.5">
           <Boton variante="suave" className="!px-3 !py-1.5 text-xs" icono={<Pencil className="size-3.5" />} onClick={() => { setT(g.titulo); setD(g.descripcion); setEditando(true) }}>Editar título y descripción</Boton>
           <Boton variante="suave" className="!px-3 !py-1.5 text-xs" icono={<ChevronDown className={clsx('size-3.5 transition-transform', abierto && 'rotate-180')} />} onClick={() => setAbierto(!abierto)}>{abierto ? 'Ocultar desglose' : `Ver desglose (${g.lineas.length})`}</Boton>
-          {alGuardarTipo && <Boton variante="suave" className="!px-3 !py-1.5 text-xs" icono={<Bookmark className="size-3.5" />} onClick={alGuardarTipo}>Guardar como trabajo tipo</Boton>}
+          {alGuardarTipo && <Boton variante="suave" className="!px-3 !py-1.5 text-xs" icono={<Bookmark className="size-3.5" />} onClick={alGuardarTipo}>Guardar como compuesto</Boton>}
           <Boton variante="suave" className="!px-3 !py-1.5 text-xs hover:!text-rojo" icono={<Undo2 className="size-3.5" />} onClick={() => setSeparando(true)}>Separar</Boton>
+          <Boton variante="suave" className="!px-3 !py-1.5 text-xs hover:!text-rojo" icono={<Trash2 className="size-3.5" />} onClick={() => setEliminando(true)}>Eliminar partida</Boton>
         </div>
       )}
       {abierto && <div className="mt-4 flex flex-col gap-3 border-l-2 border-verde/30 pl-3">{children}</div>}
+      <Confirmar abierto={eliminando} titulo="¿Eliminar esta partida?" icono={<Trash2 className="size-6" />} textoConfirmar="Sí, eliminar" cargando={guardando}
+        alCancelar={() => setEliminando(false)} alConfirmar={() => { setEliminando(false); alEliminar() }}>
+        <p>Se borra «{g.titulo}» con sus {g.lineas.length} líneas y el total del presupuesto baja {eur(g.importe)}.</p>
+        <p className="mt-2 font-semibold text-gris-600">No se puede deshacer. Si solo quieres verlas por separado, usa «Separar».</p>
+      </Confirmar>
       <Confirmar abierto={separando} titulo="¿Separar esta partida?" icono={<Undo2 className="size-6" />} textoConfirmar="Sí, separar" cargando={guardando}
         alCancelar={() => setSeparando(false)} alConfirmar={() => { setSeparando(false); alSeparar() }}>
         <p>Las {g.lineas.length} líneas volverán a verse por separado y el cliente dejará de ver «{g.titulo}» como una sola partida.</p>
@@ -559,43 +674,86 @@ function GrupoUnificado({ g, guardando, alEditar, alSeparar, alGuardarTipo, chil
   )
 }
 
-/** Elegir uno de los trabajos tipo guardados para añadirlo al presupuesto (ya unificado, con los precios de hoy). */
-function ElegirTrabajoTipo({ ocupado, alElegir, alCerrar }: { ocupado: boolean; alElegir: (id: number) => void; alCerrar: () => void }) {
-  const [filtro, setFiltro] = useState('')
-  const q = useQuery({ queryKey: ['trabajos-tipo'], queryFn: () => api<{ trabajos: TrabajoTipo[] }>('trabajos-tipo') })
-  const lista = (q.data?.trabajos ?? []).filter((t) => (t.titulo + ' ' + (t.descripcion ?? '')).toLowerCase().includes(filtro.trim().toLowerCase()))
+/** Elegir un compuesto para meterlo en el presupuesto, con la cantidad (los componentes proporcionales se multiplican). */
+function ElegirTrabajoTipo({ ocupado, alElegir, alCerrar }: { ocupado: boolean; alElegir: (id: number, cantidad: number) => void; alCerrar: () => void }) {
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label="Trabajos tipo" onClick={alCerrar}>
-      <div className="flex max-h-[85vh] w-full max-w-xl flex-col rounded-2xl bg-white p-5 shadow-2xl sm:p-6" onClick={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label="Compuestos" onClick={alCerrar}>
+      <div className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-2xl bg-white p-5 shadow-2xl sm:p-6" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-start justify-between gap-3">
           <div>
-            <h2 className="font-display text-xl font-extrabold">Añadir un trabajo tipo</h2>
-            <p className="mt-1 text-sm text-gris-500">Se añade ya unificado, con los precios de hoy.</p>
+            <h2 className="font-display text-xl font-extrabold">Añadir un compuesto</h2>
+            <p className="mt-1 text-sm text-gris-500">Mete de una vez todos sus productos y servicios, con los precios de hoy.</p>
           </div>
           <Boton variante="suave" className="!px-2.5 !py-1.5" onClick={alCerrar} aria-label="Cerrar"><X className="size-4" /></Boton>
         </div>
-        {(q.data?.trabajos.length ?? 0) > 3 && <input className={entradaClase + ' mt-3 !py-2'} placeholder="Buscar…" value={filtro} onChange={(e) => setFiltro(e.target.value)} autoFocus />}
-        <div className="mt-3 min-h-0 flex-1 overflow-y-auto">
-          {q.isLoading && <Cargando />}
-          {q.error && <Aviso>{(q.error as Error).message}</Aviso>}
-          {q.data && q.data.trabajos.length === 0 && <p className="rounded-xl border border-dashed border-gris-200 p-6 text-center text-sm text-gris-500">Todavía no hay trabajos tipo. Un administrador los crea desde una partida unificada con «Guardar como trabajo tipo».</p>}
-          {q.data && q.data.trabajos.length > 0 && lista.length === 0 && <p className="p-4 text-center text-sm text-gris-500">No hay ninguno con esa búsqueda.</p>}
-          <ul className="grid gap-2">
-            {lista.map((t) => (
-              <li key={t.id} className="flex items-center gap-3 rounded-xl border border-gris-200 p-3">
-                <div className="min-w-0 flex-1">
-                  <div className="font-semibold leading-snug">{t.titulo}</div>
-                  {t.descripcion && <p className="mt-0.5 line-clamp-2 text-xs text-gris-500">{t.descripcion}</p>}
-                  <div className="mt-1 text-xs text-gris-400">{t.lineas.length} componentes{t.lineas.some((l) => !l.disponible) ? ' · alguno ya no está en el catálogo' : ''}</div>
-                </div>
-                <div className="cifras shrink-0 text-right font-display font-extrabold">{eur(t.importe)}</div>
-                <Boton variante="secundario" className="!px-3 !py-1.5 text-xs" icono={<Plus className="size-3.5" />} cargando={ocupado} onClick={() => alElegir(t.id)}>Añadir</Boton>
-              </li>
-            ))}
-          </ul>
-        </div>
+        <div className="mt-3 min-h-0 flex-1 overflow-y-auto"><ListaCompuestos ocupado={ocupado} alElegir={alElegir} autoFoco /></div>
       </div>
     </div>
+  )
+}
+
+const plano = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+
+/** Buscar entre los compuestos (por su nombre, descripción, palabras o componentes) y añadir uno con su cantidad. */
+export function ListaCompuestos({ ocupado, alElegir, autoFoco }: { ocupado: boolean; alElegir: (id: number, cantidad: number) => void; autoFoco?: boolean }) {
+  const [filtro, setFiltro] = useState('')
+  const q = useQuery({ queryKey: ['trabajos-tipo'], queryFn: () => api<{ trabajos: TrabajoTipo[] }>('trabajos-tipo') })
+  const palabras = plano(filtro).split(/[^a-z0-9ñ]+/).filter((w) => w.length >= 2)
+  const lista = (q.data?.trabajos ?? []).filter((t) => {
+    const texto = plano([t.titulo, t.descripcion ?? '', t.palabras, ...t.lineas.map((l) => l.concepto)].join(' '))
+    return palabras.every((w) => texto.includes(w.slice(0, Math.max(3, w.length - 2))))
+  })
+  return (
+    <div>
+      <input className={entradaClase + ' !py-2'} placeholder="Buscar compuesto… (ej.: split, cuadro, punto de luz)" value={filtro} onChange={(e) => setFiltro(e.target.value)} autoFocus={autoFoco} aria-label="Buscar compuesto" />
+      <div className="mt-2">
+        {q.isLoading && <Cargando />}
+        {q.error && <Aviso>{(q.error as Error).message}</Aviso>}
+        {q.data && q.data.trabajos.length === 0 && <p className="rounded-xl border border-dashed border-gris-200 p-6 text-center text-sm text-gris-500">Todavía no hay compuestos. Un administrador los crea en Admin › Compuestos, o desde una partida unificada con «Guardar como compuesto».</p>}
+        {q.data && q.data.trabajos.length > 0 && lista.length === 0 && <p className="p-4 text-center text-sm text-gris-500">No hay ninguno con esa búsqueda.</p>}
+        <ul className="grid gap-2">
+          {lista.map((t) => <FilaCompuesto key={t.id} t={t} ocupado={ocupado} alElegir={alElegir} />)}
+        </ul>
+      </div>
+    </div>
+  )
+}
+
+function FilaCompuesto({ t, ocupado, alElegir }: { t: TrabajoTipo; ocupado: boolean; alElegir: (id: number, cantidad: number) => void }) {
+  const [cant, setCant] = useState('1')
+  const [ver, setVer] = useState(false)
+  const n = Number(cant.replace(',', '.'))
+  const vacio = t.lineas.length === 0
+  return (
+    <li className="rounded-xl border border-gris-200 p-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="min-w-0 flex-1 basis-56">
+          <div className="font-semibold leading-snug">{t.titulo}</div>
+          {t.descripcion && <p className="mt-0.5 line-clamp-2 text-xs text-gris-500">{t.descripcion}</p>}
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gris-400">
+            <span className={clsx('rounded-full px-2 py-0.5 font-semibold', t.mostrar === 'UNIFICADO' ? 'bg-verde/10 text-verde' : 'bg-azul-50 text-azul-700')}>{t.mostrar === 'UNIFICADO' ? 'El cliente ve una sola partida' : 'El cliente ve el desglose'}</span>
+            <button type="button" className="font-semibold text-azul-600 hover:underline" onClick={() => setVer((v) => !v)}>{t.lineas.length} componentes{ver ? ' ▲' : ' ▼'}</button>
+            {t.lineas.some((l) => !l.disponible) && <span className="text-amarillo-600">· alguno ya no está en el catálogo</span>}
+          </div>
+        </div>
+        <div className="cifras shrink-0 text-right"><div className="font-display font-extrabold">{eur(t.importe)}</div><div className="text-[11px] text-gris-400">1 ud, sin IVA</div></div>
+        <div className="flex shrink-0 items-center gap-2">
+          <input className={entradaClase + ' !w-16 !py-1.5 text-right'} inputMode="decimal" value={cant} onChange={(e) => setCant(e.target.value)} aria-label={'Cantidad de ' + t.titulo} />
+          <Boton variante="secundario" className="!px-3 !py-1.5 text-xs" icono={<Plus className="size-3.5" />} cargando={ocupado} disabled={vacio || !(n > 0)} onClick={() => alElegir(t.id, n)}>Añadir</Boton>
+        </div>
+      </div>
+      {ver && (
+        <ul className="mt-2 divide-y divide-gris-100 rounded-lg bg-gris-50 text-xs">
+          {t.lineas.map((l) => (
+            <li key={l.id} className="flex items-center gap-2 px-3 py-1.5">
+              {l.tipo === 'PRODUCTO' ? <Package className="size-3.5 shrink-0 text-azul-500" /> : <Wrench className="size-3.5 shrink-0 text-amarillo-600" />}
+              <span className="min-w-0 flex-1">{l.concepto}</span>
+              <span className="cifras shrink-0 text-gris-600">{String(l.cantidad).replace('.', ',')} {l.unidad}{!l.proporcional && <span className="ml-1 text-gris-400">(fijo)</span>}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </li>
   )
 }
 
@@ -649,10 +807,33 @@ function UnificarModal({ presupuestoId, ids, lineas, alCerrar, alHecho }: { pres
   )
 }
 
+/** Avisa si hay dos o más partidas unificadas con el mismo título (suele ser un clic doble o aplicar dos veces lo mismo). Si es a propósito, se marca «Sí, son dos» y no vuelve a avisar. */
+function PartidasRepetidas({ grupos, presupuestoId }: { grupos: Grupo[]; presupuestoId: number }) {
+  const clave = (t: string) => t.trim().toLowerCase()
+  const leerOk = (): string[] => { try { return JSON.parse(localStorage.getItem('clim.dupok.' + presupuestoId) ?? '[]') } catch { return [] } }
+  const [ok, setOk] = useState<string[]>(leerOk)
+  const cuenta = new Map<string, { titulo: string; n: number }>()
+  for (const g of grupos) { const k = clave(g.titulo); cuenta.set(k, { titulo: g.titulo, n: (cuenta.get(k)?.n ?? 0) + 1 }) }
+  const repetidas = [...cuenta.entries()].filter(([k, v]) => v.n > 1 && !ok.includes(k))
+  if (repetidas.length === 0) return null
+  const confirmar = (k: string) => { const nuevo = [...ok, k]; setOk(nuevo); try { localStorage.setItem('clim.dupok.' + presupuestoId, JSON.stringify(nuevo)) } catch { /* sin almacenamiento: solo vale hasta recargar */ } }
+  return (
+    <div className="mb-3 flex flex-col gap-2">
+      {repetidas.map(([k, v]) => (
+        <div key={k} className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-amarillo-300 bg-amarillo-100/70 px-4 py-3 text-sm">
+          <AlertTriangle className="size-4 shrink-0 text-amarillo-600" />
+          <span className="min-w-0 flex-1 [overflow-wrap:anywhere]"><strong>Hay {v.n} partidas iguales:</strong> «{v.titulo}». ¿Es a propósito? Si no, usa «Eliminar partida» en la que sobre: el cliente pagaría {v.n} veces lo mismo.</span>
+          <Boton type="button" variante="secundario" className="!px-3 !py-1.5 text-xs" onClick={() => confirmar(k)}>Sí, son {v.n}</Boton>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 /** Añadir una línea al presupuesto: del catálogo (con Novelec para el material) o libre, para lo que no está en ningún catálogo. */
-export function AnadirLinea({ tipo, ocupado, alAnadir, alCerrar }: { tipo: 'PRODUCTO' | 'SERVICIO'; ocupado: boolean; alAnadir: (cuerpo: Record<string, unknown>) => void; alCerrar: () => void }) {
-  const [modo, setModo] = useState<'catalogo' | 'libre'>('catalogo')
-  const [f, setF] = useState({ concepto: '', cantidad: '1', unidad: tipo === 'PRODUCTO' ? 'ud' : 'servicio', precio: '' })
+export function AnadirLinea({ tipo, ocupado, alAnadir, alCerrar, alCompuesto }: { tipo: 'PRODUCTO' | 'SERVICIO'; ocupado: boolean; alAnadir: (cuerpo: Record<string, unknown>) => void; alCerrar: () => void; alCompuesto?: (id: number, cantidad: number) => void }) {
+  const [modo, setModo] = useState<'catalogo' | 'libre' | 'compuesto'>('catalogo')
+  const [f, setF] = useState({ concepto: '', cantidad: '1', unidad: tipo === 'PRODUCTO' ? 'ud' : 'servicio', precio: '', descripcion: '' })
   const numero = (s: string) => Number(s.replace(',', '.'))
   function enviar(e: FormEvent) {
     e.preventDefault()
@@ -660,19 +841,21 @@ export function AnadirLinea({ tipo, ocupado, alAnadir, alCerrar }: { tipo: 'PROD
     if (!f.concepto.trim()) return toast.error('Escribe qué es.')
     if (!(c > 0)) return toast.error('La cantidad tiene que ser mayor que 0.')
     if (!(pr >= 0) || f.precio.trim() === '') return toast.error('Pon el precio (sin IVA).')
-    alAnadir({ tipo, concepto: f.concepto.trim(), cantidad: c, unidad: f.unidad.trim() || 'ud', precio_unitario: pr })
+    alAnadir({ tipo, concepto: f.concepto.trim(), cantidad: c, unidad: f.unidad.trim() || 'ud', precio_unitario: pr, descripcion: f.descripcion.trim() })
   }
   return (
     <div className="mb-3 rounded-2xl border border-azul-100 bg-white p-3 shadow-tarjeta">
       <div className="flex items-center justify-between gap-2">
         <div className="inline-flex rounded-lg bg-gris-100 p-0.5 text-xs font-semibold">
-          {([['catalogo', 'Del catálogo'], ['libre', 'Línea libre']] as const).map(([k, t]) => (
+          {([['catalogo', 'Del catálogo'], ['libre', 'Línea libre'], ...(alCompuesto ? [['compuesto', 'Compuesto']] as const : [])] as const).map(([k, t]) => (
             <button key={k} type="button" onClick={() => setModo(k)} className={clsx('rounded-md px-3 py-1.5 transition', modo === k ? 'bg-white text-azul-700 shadow-sm' : 'text-gris-500')}>{t}</button>
           ))}
         </div>
         <Boton variante="suave" className="!px-2.5 !py-1.5" onClick={alCerrar} aria-label="Cerrar"><X className="size-4" /></Boton>
       </div>
-      {modo === 'catalogo' ? (
+      {modo === 'compuesto' && alCompuesto ? (
+        <div className="mt-3"><ListaCompuestos ocupado={ocupado} alElegir={alCompuesto} /></div>
+      ) : modo === 'catalogo' ? (
         <div className="-mx-3 -mb-3 sm:[&>div]:ml-0">
           <BuscadorElemento tipo={tipo} inicial="" alCerrar={alCerrar} alElegir={(c) => alAnadir({ fuente: c.fuente, id: c.id, cantidad: 1 })} />
           <p className="px-4 pb-3 text-xs text-gris-400">Se añade con cantidad 1; después puedes cambiarla en «Editar».</p>
@@ -684,6 +867,7 @@ export function AnadirLinea({ tipo, ocupado, alAnadir, alCerrar }: { tipo: 'PROD
           <label className="text-xs font-semibold text-gris-600">Unidad<input className={entradaClase + ' mt-1 !py-2'} maxLength={20} value={f.unidad} onChange={(e) => setF({ ...f, unidad: e.target.value })} /></label>
           <label className="text-xs font-semibold text-gris-600">Precio (€, sin IVA)<input className={entradaClase + ' mt-1 !py-2'} inputMode="decimal" value={f.precio} onChange={(e) => setF({ ...f, precio: e.target.value })} /></label>
           <Boton type="submit" cargando={ocupado} className="!px-4 !py-2 text-sm" icono={<Plus className="size-4" />}>Añadir</Boton>
+          <label className="text-xs font-semibold text-gris-600 sm:col-span-5">Descripción (opcional): para qué sirve, medidas, detalles<textarea rows={2} maxLength={1000} className={entradaClase + ' mt-1 !py-2'} value={f.descripcion} onChange={(e) => setF({ ...f, descripcion: e.target.value })} placeholder="Ej.: Soporte de pared para unidad exterior, hasta 80 kg" /></label>
         </form>
       )}
     </div>
@@ -695,11 +879,15 @@ export function BuscadorElemento({ tipo, inicial, alElegir, alCerrar, alCrear, a
   const [texto, setTexto] = useState(inicial)
   const [buscado, setBuscado] = useState(autoBuscar ? inicial : '')   // al abrir busca lo parecido a lo pedido (o espera a que se pulse «Buscar»)
   const [novelec, setNovelec] = useState(true)
+  const [prov, setProv] = useState('')   // vacío = de todos los proveedores
+  const [anadiendo, setAnadiendo] = useState(false)
   const esProducto = tipo === 'PRODUCTO'
+  const provs = useQuery({ queryKey: ['proveedores'], enabled: esProducto, staleTime: 300_000, queryFn: () => api<{ proveedores: Proveedor[] }>('proveedores') })
+  const nombresProv = (provs.data?.proveedores ?? []).filter((x) => x.utiles > 0).map((x) => x.proveedor)
   const q = useQuery({
-    queryKey: ['catalogo', tipo, buscado, novelec],
+    queryKey: ['catalogo', tipo, buscado, novelec, prov],
     enabled: buscado.length >= 2,
-    queryFn: () => api<{ resultados: Candidato[] }>(`${esProducto ? 'productos' : 'servicios'}?q=${encodeURIComponent(buscado)}${esProducto && novelec ? '&novelec=1' : ''}`),
+    queryFn: () => api<{ resultados: Candidato[] }>(`${esProducto ? 'productos' : 'servicios'}?q=${encodeURIComponent(buscado)}${esProducto && novelec ? '&novelec=1' : ''}${esProducto && prov ? '&proveedor=' + encodeURIComponent(prov) : ''}`),
     staleTime: 60_000,
   })
 
@@ -713,12 +901,21 @@ export function BuscadorElemento({ tipo, inicial, alElegir, alCerrar, alCrear, a
         <Boton type="submit" className="!px-4 !py-2 text-sm" disabled={texto.trim().length < 2} cargando={q.isFetching}>Buscar</Boton>
         {!sinCerrar && <Boton type="button" variante="suave" className="!px-3 !py-2" onClick={alCerrar} aria-label="Cerrar"><X className="size-4" /></Boton>}
       </form>
-      {esProducto && (
-        <label className="mt-2 flex items-center gap-2 text-xs text-gris-600"><input type="checkbox" checked={novelec} onChange={(e) => setNovelec(e.target.checked)} /> Buscar primero en la web de Novelec (precios de profesional) y después en el catálogo guardado</label>
+      {esProducto && nombresProv.length > 1 && (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5" role="group" aria-label="Proveedor">
+          <span className="text-xs font-semibold text-gris-500">Proveedor:</span>
+          {['', ...nombresProv].map((n) => (
+            <button key={n || 'todos'} type="button" onClick={() => setProv(n)} aria-pressed={prov === n}
+              className={clsx('rounded-full border px-3 py-1 text-xs font-semibold transition', prov === n ? 'border-azul-500 bg-azul-500 text-white' : 'border-gris-200 bg-white text-gris-600 hover:border-azul-300')}>{n || 'Todos'}</button>
+          ))}
+        </div>
       )}
-      {q.isFetching && <Cargando texto={esProducto && novelec ? 'Buscando en la web de Novelec y en el catálogo…' : 'Buscando…'} />}
+      {esProducto && (
+        <label className="mt-2 flex items-center gap-2 text-xs text-gris-600"><input type="checkbox" checked={novelec} onChange={(e) => setNovelec(e.target.checked)} /> Buscar primero en la web de Novelec y de Solar Fácil (precios de profesional) y después en el catálogo guardado</label>
+      )}
+      {q.isFetching && <Cargando texto={esProducto && novelec ? 'Buscando en la web de los proveedores y en el catálogo…' : 'Buscando…'} />}
       {q.error && <div className="mt-2"><Aviso>{(q.error as Error).message}</Aviso></div>}
-      {q.data && q.data.resultados.length === 0 && !q.isFetching && <p className="p-3 text-sm text-gris-500">No hay resultados. Prueba con menos palabras.</p>}
+      {q.data && q.data.resultados.length === 0 && !q.isFetching && <p className="p-3 text-sm text-gris-500">No hay resultados{prov ? ` de ${prov}` : ''}. Prueba con menos palabras{esProducto ? ' o añade el producto tú con el botón de abajo' : ''}.</p>}
       <div className="mt-2 max-h-80 overflow-y-auto rounded-lg bg-white">
         {([['web', 'De la web de Novelec (precio de hoy)'], ['catalogo', 'Del catálogo guardado']] as const).map(([origen, titulo]) => {
           const lista = (q.data?.resultados ?? []).filter((c) => (c.origen ?? 'catalogo') === origen)
@@ -729,12 +926,15 @@ export function BuscadorElemento({ tipo, inicial, alElegir, alCerrar, alCrear, a
               <ul className="divide-y divide-gris-100">
                 {lista.map((c) => (
                   <li key={c.fuente + c.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2.5">
-                    <Foto src={c.imagen} alt={c.nombre} className="size-12" />
+                    <Foto src={c.imagen} alt={c.nombre} className="size-12" relleno={<div className="grid size-12 shrink-0 place-items-center rounded-xl border border-dashed border-gris-200 text-gris-300" title="Sin foto"><Package className="size-5" /></div>} />
                     <div className="min-w-0 basis-[10rem] [overflow-wrap:anywhere] sm:basis-0 sm:flex-1">
                       <div className="text-sm font-medium leading-snug">{c.nombre}</div>
                       <div className="text-xs text-gris-400">{[c.proveedor ?? 'Base maestra', c.codigo].filter(Boolean).join(' · ')}</div>
+                      {esProducto && <MarcaProducto c={c} />}
+                      {esProducto && c.descripcion && <p className="mt-0.5 line-clamp-2 text-xs text-gris-500">{c.descripcion}</p>}
+                      {esProducto && c.origen !== 'web' && <PrecioDelDia c={c} />}
                     </div>
-                    <div className="cifras shrink-0 text-right text-xs text-gris-600"><div className="font-semibold text-tinta">{eur(c.precio)}</div>{esProducto ? 'coste' : c.unidad}</div>
+                    <div className="cifras shrink-0 text-right text-xs text-gris-600"><div className="font-semibold text-tinta">{eur(c.precio)}</div>{esProducto ? (c.iva_incluido ? 'con IVA' : 'sin IVA') + (c.unidad && c.unidad.toLowerCase() !== 'ud' ? ' · ' + c.unidad : '') : c.unidad}</div>
                     <Boton variante="secundario" className="ml-auto !px-3 !py-1.5 text-xs" onClick={() => alElegir(c)}>Elegir</Boton>
                   </li>
                 ))}
@@ -746,7 +946,369 @@ export function BuscadorElemento({ tipo, inicial, alElegir, alCerrar, alCrear, a
       {alCrear && (
         <button type="button" onClick={alCrear} className="mt-2 inline-flex items-center gap-1.5 text-sm font-semibold text-azul-600 hover:underline"><PlusCircle className="size-4" /> ¿No está? Crear un servicio nuevo</button>
       )}
+      {esProducto && !anadiendo && (
+        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
+          <button type="button" onClick={() => setAnadiendo(true)} className="inline-flex items-center gap-1.5 text-sm font-semibold text-azul-600 hover:underline"><PlusCircle className="size-4" /> ¿No está? Añadir un producto (de Obramat u otro proveedor)</button>
+          <a href={`https://www.google.com/search?q=${encodeURIComponent('site:obramat.es ' + (texto.trim() || inicial))}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-gris-500 hover:text-azul-600 hover:underline"><Search className="size-3.5" /> Buscarlo en obramat.es (se abre en otra pestaña)</a>
+        </div>
+      )}
+      {esProducto && anadiendo && <FormProductoNuevo inicial={texto.trim() || inicial} proveedores={nombresProv} alCerrar={() => setAnadiendo(false)} alGuardar={(c) => { setAnadiendo(false); alElegir(c) }} />}
     </div>
+  )
+}
+
+/** Arriba del presupuesto: cuántas líneas faltan por revisar y un botón para ir a la siguiente. Cuando no queda ninguna: «Todo revisado». */
+function PorRevisar({ lineas }: { lineas: Linea[] }) {
+  const faltan = lineas.filter((l) => l.estado === 'REVISION')
+  if (faltan.length === 0) {
+    return lineas.some((l) => l.manual && /^Revisado por /.test(l.aviso ?? ''))
+      ? <div className="mt-3 flex items-center gap-2 rounded-xl border border-verde/30 bg-verde-50 px-4 py-2.5 text-sm font-semibold text-verde"><CheckCircle2 className="size-4" /> Todo revisado: no queda ninguna línea por revisar.</div>
+      : null
+  }
+  const ir = () => document.getElementById('linea-' + faltan[0].id)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-amarillo-300 bg-amarillo-100/60 px-4 py-2.5 text-sm">
+      <AlertTriangle className="size-4 shrink-0 text-amarillo-600" />
+      <span className="min-w-0 flex-1 font-semibold text-tinta">{faltan.length === 1 ? 'Falta 1 línea por revisar' : `Faltan ${faltan.length} líneas por revisar`}</span>
+      <Boton variante="secundario" className="!px-3 !py-1.5 text-xs" onClick={ir}>Ir a la siguiente</Boton>
+    </div>
+  )
+}
+
+type Revision = { resumen: string; comprobar: string[]; sugerencia: string; aviso: string | null; confianza: number | null }
+
+/** Revisar una línea «Revisar» paso a paso: por qué, qué comprobar (se marca) y, cuando está todo comprobado, darla por buena dejando apuntado quién y cuándo. */
+function RevisarLinea({ l, alCerrar }: { l: Linea; alCerrar: () => void }) {
+  const { id } = useParams()
+  const qc = useQueryClient()
+  const q = useQuery({
+    queryKey: ['revision', id, l.id, l.referencia_id, l.cantidad, l.aviso],
+    staleTime: Infinity, retry: false,
+    queryFn: () => api<Revision>(`presupuestos/${id}/lineas/${l.id}/revision`),
+  })
+  const [marcadas, setMarcadas] = useState<boolean[]>([])
+  const [nota, setNota] = useState('')
+  const lista = q.data?.comprobar ?? []
+  const todas = lista.length > 0 && lista.every((_, i) => marcadas[i])
+  const resolver = useMutation({
+    mutationFn: () => api<{ presupuesto: Presupuesto }>(`presupuestos/${id}/lineas/${l.id}/resolver`, { metodo: 'POST', cuerpo: { nota, comprobado: lista.filter((_, i) => marcadas[i]) } }),
+    onSuccess: (r) => { qc.setQueryData(['presupuesto', id], r); qc.invalidateQueries({ queryKey: ['presupuestos'] }); toast.success('Línea revisada y dada por buena.'); alCerrar() },
+    onError: (e) => toast.error((e as Error).message),
+  })
+  return (
+    <div className="mt-3 rounded-xl border border-amarillo-300 bg-amarillo-100/40 p-3 sm:ml-12">
+      <div className="flex items-start justify-between gap-2">
+        <div className="font-display text-sm font-bold">Revisar esta línea</div>
+        <button type="button" onClick={alCerrar} className="text-gris-400 hover:text-tinta" aria-label="Cerrar"><X className="size-4" /></button>
+      </div>
+      {q.isLoading && <Cargando texto="Preparando qué hay que comprobar…" />}
+      {q.error && <div className="mt-2"><Aviso>{(q.error as Error).message}</Aviso></div>}
+      {q.data && (
+        <>
+          <p className="mt-2 text-sm"><span className="font-semibold">Por qué está en «Revisar»:</span> {q.data.resumen}{q.data.confianza !== null && <span className="text-gris-500"> (el sistema está seguro al {Math.round(q.data.confianza)} %)</span>}</p>
+          <div className="mt-3 text-[11px] font-bold uppercase tracking-wide text-gris-500">Qué comprobar</div>
+          <ul className="mt-1 space-y-1.5">
+            {lista.map((c, i) => (
+              <li key={c}>
+                <label className="flex cursor-pointer items-start gap-2 rounded-lg bg-white px-3 py-2 text-sm">
+                  <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-azul-500" checked={!!marcadas[i]} onChange={(e) => setMarcadas((m) => { const n = [...m]; n[i] = e.target.checked; return n })} />
+                  <span className={marcadas[i] ? 'text-gris-500 line-through' : ''}>{c}</span>
+                </label>
+              </li>
+            ))}
+          </ul>
+          {q.data.sugerencia && <p className="mt-2 text-xs text-gris-600"><span className="font-semibold">Si algo no cuadra:</span> {q.data.sugerencia} Los botones de arriba («Editar», «Cambiar producto», «Descartar») sirven para eso.</p>}
+          <label className="mt-3 block text-xs font-semibold text-gris-600" htmlFor={'nota-' + l.id}>Nota (opcional): qué has comprobado o decidido</label>
+          <textarea id={'nota-' + l.id} rows={2} className={entradaClase + ' !py-2 text-sm'} value={nota} onChange={(e) => setNota(e.target.value)} placeholder="Ej.: he medido el hueco y cabe" maxLength={300} />
+          <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
+            {!todas && <span className="text-xs text-gris-500">Marca todo lo que has comprobado para poder darla por buena.</span>}
+            <Boton type="button" icono={<CheckCircle2 className="size-4" />} className="!px-4 !py-2 text-sm" disabled={!todas} cargando={resolver.isPending} onClick={() => resolver.mutate()}>Todo comprobado: dar por buena</Boton>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
+type Equivalentes = { origen: Candidato; proveedor: string; consultas: string[]; resultados: (Candidato & { aproximado?: boolean; consulta?: string })[]; buscar_web: string }
+
+/** «Mismo en otro proveedor»: busca el equivalente del producto de la línea en otro proveedor (caja de Novelec → cuadro de Obramat…). */
+function EquivalenteEn({ productoId, proveedorActual, concepto, alElegir, alCerrar }: { productoId: number; proveedorActual: string; concepto: string; alElegir: (c: Candidato) => void; alCerrar: () => void }) {
+  const provs = useQuery({ queryKey: ['proveedores'], staleTime: 300_000, queryFn: () => api<{ proveedores: Proveedor[] }>('proveedores') })
+  const otros = (provs.data?.proveedores ?? []).filter((x) => x.utiles > 0 && x.proveedor.toLowerCase() !== proveedorActual.toLowerCase()).map((x) => x.proveedor)
+  const [elegido, setElegido] = useState('')
+  const destino = elegido || otros.find((n) => n === 'OBRAMAT') || otros[0] || ''
+  const [anadiendo, setAnadiendo] = useState(false)
+  const q = useQuery({
+    queryKey: ['equivalentes', productoId, destino],
+    enabled: destino !== '', staleTime: 120_000, retry: false,
+    queryFn: () => api<Equivalentes>(`productos/${productoId}/equivalentes?proveedor=${encodeURIComponent(destino)}`),
+  })
+  const exactos = (q.data?.resultados ?? []).filter((r) => !r.aproximado)
+  const parecidos = (q.data?.resultados ?? []).filter((r) => r.aproximado)
+  const fila = (c: Candidato) => (
+    <li key={c.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2.5">
+      <Foto src={c.imagen} alt={c.nombre} className="size-12" relleno={<div className="grid size-12 shrink-0 place-items-center rounded-xl border border-dashed border-gris-200 text-gris-300" title="Sin foto"><Package className="size-5" /></div>} />
+      <div className="min-w-0 basis-[10rem] [overflow-wrap:anywhere] sm:basis-0 sm:flex-1">
+        <div className="text-sm font-medium leading-snug">{c.nombre}</div>
+        <div className="text-xs text-gris-400">{[c.proveedor, c.codigo].filter(Boolean).join(' · ')}</div>
+        <MarcaProducto c={c} />
+        {c.fuente === 'producto' && c.descripcion && <p className="mt-0.5 text-xs text-gris-500 [overflow-wrap:anywhere]">{c.descripcion}</p>}
+        <PrecioDelDia c={c} />
+      </div>
+      <div className="cifras shrink-0 text-right text-xs text-gris-600"><div className="font-semibold text-tinta">{eur(c.precio)}</div>{(c.iva_incluido ? 'con IVA' : 'sin IVA') + (c.unidad && c.unidad.toLowerCase() !== 'ud' ? ' · ' + c.unidad : '')}</div>
+      <Boton variante="secundario" className="ml-auto !px-3 !py-1.5 text-xs" onClick={() => alElegir(c)}>Elegir</Boton>
+    </li>
+  )
+  return (
+    <div className="mt-3 rounded-xl border border-azul-100 bg-azul-50/40 p-3 sm:ml-12">
+      <div className="flex items-start justify-between gap-2">
+        <div className="text-sm font-semibold">El mismo producto en otro proveedor</div>
+        <button type="button" onClick={alCerrar} className="text-gris-400 hover:text-tinta" aria-label="Cerrar"><X className="size-4" /></button>
+      </div>
+      {otros.length > 1 && (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5" role="group" aria-label="Buscar en">
+          <span className="text-xs font-semibold text-gris-500">Buscar en:</span>
+          {otros.map((n) => <button key={n} type="button" onClick={() => setElegido(n)} aria-pressed={destino === n} className={clsx('rounded-full border px-3 py-1 text-xs font-semibold transition', destino === n ? 'border-azul-500 bg-azul-500 text-white' : 'border-gris-200 bg-white text-gris-600 hover:border-azul-300')}>{n}</button>)}
+        </div>
+      )}
+      {provs.isLoading && <Cargando />}
+      {q.isFetching && <Cargando texto={`Buscando el equivalente en ${destino}…`} />}
+      {q.error && <div className="mt-2"><Aviso>{(q.error as Error).message}</Aviso></div>}
+      {q.data && !q.isFetching && (
+        <>
+          {exactos.length > 0 && <ul className="mt-2 divide-y divide-gris-100 rounded-lg bg-white">{exactos.map(fila)}</ul>}
+          {parecidos.length > 0 && (
+            <>
+              <div className="mt-2 text-[11px] font-bold uppercase tracking-wide text-gris-500">Parecidos · comprueba que sirven (medidas, marca…)</div>
+              <ul className="mt-1 divide-y divide-gris-100 rounded-lg bg-white">{parecidos.map(fila)}</ul>
+            </>
+          )}
+          {q.data.resultados.length === 0 && <p className="mt-2 text-sm text-gris-600">No hay nada parecido de {destino} en la base. Búscalo en su web y añádelo aquí con los datos.</p>}
+          <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
+            <a href={`https://www.google.com/search?q=${encodeURIComponent('site:obramat.es ' + q.data.buscar_web)}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs font-semibold text-azul-600 hover:underline"><Search className="size-3.5" /> Buscar «{q.data.buscar_web}» en obramat.es (otra pestaña)</a>
+            {!anadiendo && <button type="button" onClick={() => setAnadiendo(true)} className="inline-flex items-center gap-1.5 text-xs font-semibold text-azul-600 hover:underline"><PlusCircle className="size-3.5" /> Añadir el producto que he encontrado</button>}
+          </div>
+          {anadiendo && <FormProductoNuevo inicial={q.data.buscar_web || concepto} proveedores={otros} alCerrar={() => setAnadiendo(false)} alGuardar={(c) => { setAnadiendo(false); alElegir(c) }} />}
+        </>
+      )}
+    </div>
+  )
+}
+
+const MESES_CORTOS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic']
+/** «2026-10-18» → «18 oct 2026». */
+function soloFecha(s: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s)
+  return m ? `${Number(m[3])} ${MESES_CORTOS[Number(m[2]) - 1]} ${m[1]}` : s
+}
+
+/** La marca del producto («Marca: Schneider»; si se ha leído del nombre, lo dice) y la forma de ponerla o corregirla. */
+function MarcaProducto({ c }: { c: Candidato }) {
+  const qc = useQueryClient()
+  const [abierto, setAbierto] = useState(false)
+  const [marca, setMarca] = useState(c.marca && !c.marca_deducida ? c.marca : '')
+  const guardar = useMutation({
+    mutationFn: () => api('productos/' + c.id + '/marca', { metodo: 'PUT', cuerpo: { marca } }),
+    onSuccess: () => { toast.success(marca.trim() ? 'Marca guardada.' : 'Marca quitada.'); setAbierto(false); qc.invalidateQueries({ queryKey: ['catalogo'] }); qc.invalidateQueries({ queryKey: ['equivalentes'] }) },
+    onError: (e) => toast.error((e as Error).message),
+  })
+  if (c.fuente !== 'producto') return null
+  return (
+    <div className="mt-0.5 text-xs">
+      {c.marca
+        ? <span className="font-semibold text-tinta">Marca: {c.marca}{c.marca_deducida && <span className="font-normal text-gris-400"> (por el nombre)</span>}</span>
+        : <span className="text-gris-400">Marca: sin indicar</span>}
+      <span className="text-gris-400"> · </span>
+      <button type="button" onClick={() => setAbierto((v) => !v)} className="font-semibold text-azul-600 hover:underline">{abierto ? 'Cerrar' : c.marca && !c.marca_deducida ? 'Cambiar la marca' : 'Poner marca'}</button>
+      {abierto && (
+        <form className="mt-1.5 flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); guardar.mutate() }}>
+          <input className={entradaClase + ' !w-48 !py-1.5'} value={marca} onChange={(e) => setMarca(e.target.value)} placeholder="Ej.: Schneider" aria-label="Marca" maxLength={100} />
+          <Boton type="submit" className="!px-3 !py-1.5 text-xs" cargando={guardar.isPending}>Guardar</Boton>
+        </form>
+      )}
+    </div>
+  )
+}
+
+/** «No es correcto»: se explica qué está mal y la IA vuelve a interpretar el pedido con esa corrección. */
+function NoEsCorrecto({ ocupado, alEnviar }: { ocupado: boolean; alEnviar: (texto: string) => void }) {
+  const [abierto, setAbierto] = useState(false)
+  const [t, setT] = useState('')
+  if (!abierto) return <Boton type="button" variante="secundario" className="!px-3 !py-1.5 text-xs" icono={<X className="size-3.5" />} onClick={() => setAbierto(true)}>No es correcto</Boton>
+  return (
+    <form className="flex w-full flex-col gap-2 pt-1 sm:flex-row" onSubmit={(e) => { e.preventDefault(); if (t.trim()) { alEnviar(t.trim()); setT(''); setAbierto(false) } }}>
+      <input autoFocus className={entradaClase + ' !py-2 text-sm'} value={t} onChange={(e) => setT(e.target.value)} placeholder="¿Qué está mal? Ej.: no es un termo, es una caldera de gas; y no hace falta cambiar el cuadro" aria-label="Qué está mal" />
+      <div className="flex shrink-0 gap-2">
+        <Boton type="submit" className="!px-4 !py-2 text-sm" cargando={ocupado} disabled={!t.trim()}>Corregir</Boton>
+        <Boton type="button" variante="suave" className="!px-3 !py-2" onClick={() => setAbierto(false)} aria-label="Cancelar"><X className="size-4" /></Boton>
+      </div>
+    </form>
+  )
+}
+
+/** El resumen de lo entendido: si es largo se enseña recortado (3 líneas) con «Leer todo», para que no tape las listas de material y servicios. */
+function ResumenCorto({ texto }: { texto: string }) {
+  const [todo, setTodo] = useState(false)
+  const largo = texto.length > 260
+  return (
+    <div className="rounded-xl border-l-4 border-azul-200 bg-azul-50/50 px-4 py-3">
+      <p className={clsx('whitespace-pre-line leading-relaxed text-gris-700', largo && !todo && 'line-clamp-3')}>{texto}</p>
+      {largo && <button type="button" onClick={() => setTodo((v) => !v)} className="mt-1 text-xs font-semibold text-azul-600 hover:underline" aria-expanded={todo}>{todo ? 'Ver menos' : 'Leer todo'}</button>}
+    </div>
+  )
+}
+
+/** Desde cuándo vale el precio de un producto guardado, con aviso si es viejo, y la forma de ponerle el de hoy sin salir de aquí. */
+function PrecioDelDia({ c }: { c: Candidato }) {
+  const qc = useQueryClient()
+  const [abierto, setAbierto] = useState(false)
+  const [precio, setPrecio] = useState(String(c.precio).replace('.', ','))
+  const [conIva, setConIva] = useState(!!c.iva_incluido)
+  const guardar = useMutation({
+    mutationFn: () => api('productos/' + c.id + '/precio', { metodo: 'PUT', cuerpo: { precio, iva_incluido: conIva } }),
+    onSuccess: () => { toast.success('Precio guardado.'); setAbierto(false); qc.invalidateQueries({ queryKey: ['catalogo'] }) },
+    onError: (e) => toast.error((e as Error).message),
+  })
+  const [verNombre, setVerNombre] = useState(false)
+  const [nombre, setNombre] = useState(c.nombre)
+  const guardarNombre = useMutation({
+    mutationFn: () => api('productos/' + c.id + '/nombre', { metodo: 'PUT', cuerpo: { nombre } }),
+    onSuccess: () => { toast.success('Nombre guardado.'); setVerNombre(false); qc.invalidateQueries({ queryKey: ['catalogo'] }); qc.invalidateQueries({ queryKey: ['equivalentes'] }) },
+    onError: (e) => toast.error((e as Error).message),
+  })
+  const [verFoto, setVerFoto] = useState(false)
+  const [enlace, setEnlace] = useState(c.imagen ?? '')
+  const guardarFoto = useMutation({
+    mutationFn: () => api('productos/' + c.id + '/foto', { metodo: 'PUT', cuerpo: { imagen: enlace } }),
+    onSuccess: () => { toast.success(enlace.trim() ? 'Foto guardada.' : 'Foto quitada.'); setVerFoto(false); qc.invalidateQueries({ queryKey: ['catalogo'] }); qc.invalidateQueries({ queryKey: ['equivalentes'] }) },
+    onError: (e) => toast.error((e as Error).message),
+  })
+  const dias = c.precio_fecha ? (Date.now() - new Date(c.precio_fecha).getTime()) / 86_400_000 : 0
+  const viejo = dias > 45
+  return (
+    <div className="mt-0.5 text-xs">
+      {c.precio_fecha && <span className={viejo ? 'text-amarillo-600' : 'text-gris-400'}>{viejo ? '⚠ ' : ''}Precio del {soloFecha(c.precio_fecha)}{viejo ? ': mira si sigue igual' : ''} · </span>}
+      <button type="button" onClick={() => setAbierto((v) => !v)} className="font-semibold text-azul-600 hover:underline">{abierto ? 'Cerrar' : 'Poner el precio de hoy'}</button>
+      <span className="text-gris-400"> · </span>
+      <button type="button" onClick={() => setVerNombre((v) => !v)} className="font-semibold text-azul-600 hover:underline">{verNombre ? 'Cerrar nombre' : 'Editar nombre'}</button>
+      <span className="text-gris-400"> · </span>
+      <button type="button" onClick={() => setVerFoto((v) => !v)} className="font-semibold text-azul-600 hover:underline">{verFoto ? 'Cerrar foto' : c.imagen ? 'Cambiar la foto' : 'Poner foto'}</button>
+      {verNombre && (
+        <form className="mt-1.5 flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); guardarNombre.mutate() }}>
+          <input className={entradaClase + ' !min-w-0 !flex-1 !basis-72 !py-1.5'} value={nombre} onChange={(e) => setNombre(e.target.value)} aria-label="Nombre del producto" maxLength={300} />
+          <Boton type="submit" className="!px-3 !py-1.5 text-xs" cargando={guardarNombre.isPending} disabled={nombre.trim().length < 3 || nombre.trim() === c.nombre}>Guardar</Boton>
+          <p className="basis-full text-gris-500">Es el nombre con el que se ve y se busca el producto en todo el sistema. El del catálogo original se conserva.</p>
+        </form>
+      )}
+      {verFoto && (
+        <form className="mt-1.5 flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); guardarFoto.mutate() }}>
+          <input className={entradaClase + ' !min-w-0 !flex-1 !basis-56 !py-1.5'} value={enlace} onChange={(e) => setEnlace(e.target.value)} placeholder="https://… (enlace de la imagen)" aria-label="Enlace de la foto" />
+          <Boton type="submit" className="!px-3 !py-1.5 text-xs" cargando={guardarFoto.isPending} disabled={enlace.trim() === (c.imagen ?? '')}>Guardar</Boton>
+          <p className="basis-full text-gris-500">En la web: clic derecho sobre la foto › «Copiar dirección de la imagen» y pégala aquí.</p>
+        </form>
+      )}
+      {abierto && (
+        <form className="mt-1.5 flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); guardar.mutate() }}>
+          <input className={entradaClase + ' !w-24 !py-1.5'} inputMode="decimal" value={precio} onChange={(e) => setPrecio(e.target.value)} aria-label="Precio de hoy" />
+          <label className="flex items-center gap-1 text-gris-600"><input type="checkbox" checked={conIva} onChange={(e) => setConIva(e.target.checked)} /> con IVA</label>
+          <Boton type="submit" className="!px-3 !py-1.5 text-xs" cargando={guardar.isPending}>Guardar</Boton>
+        </form>
+      )}
+    </div>
+  )
+}
+
+/** Añadir a la base un producto que no está (por ejemplo de Obramat). Se puede pegar el texto de la web y se rellena solo. */
+function FormProductoNuevo({ inicial, proveedores, alGuardar, alCerrar }: { inicial: string; proveedores: string[]; alGuardar: (c: Candidato) => void; alCerrar: () => void }) {
+  const qc = useQueryClient()
+  const [pegado, setPegado] = useState('')
+  const [d, setD] = useState({ nombre: '', proveedor: 'OBRAMAT', referencia: '', precio: '', conIva: false, unidad: 'ud', url: '', imagen: '', marca: '', descripcion: '' })
+  const campo = (k: keyof typeof d, v: string | boolean) => setD((x) => ({ ...x, [k]: v }))
+  const leer = useMutation({
+    mutationFn: () => api<{ nombre: string; precio: number | null; iva_incluido: boolean; unidad: string; referencia: string; url: string }>('productos/leer-texto', { metodo: 'POST', cuerpo: { texto: pegado } }),
+    onSuccess: (r) => {
+      setD((x) => ({ ...x, nombre: r.nombre || x.nombre, precio: r.precio != null ? String(r.precio).replace('.', ',') : x.precio, conIva: r.precio != null ? r.iva_incluido : x.conIva, unidad: r.unidad === 'M' ? 'm' : 'ud', referencia: r.referencia || x.referencia, url: r.url || x.url }))
+      toast.success(r.precio != null ? 'Rellenado. Mira que los datos estén bien.' : 'He sacado el nombre, pero no veo el precio: escríbelo tú.')
+    },
+    onError: (e) => toast.error((e as Error).message),
+  })
+  const guardar = useMutation({
+    mutationFn: () => api<{ producto: Candidato; creado: boolean }>('productos', { metodo: 'POST', cuerpo: { nombre: d.nombre, proveedor: d.proveedor, referencia: d.referencia, precio: d.precio, iva_incluido: d.conIva, unidad: d.unidad, url: d.url, imagen: d.imagen, marca: d.marca, descripcion: d.descripcion } }),
+    onSuccess: (r) => { qc.invalidateQueries({ queryKey: ['proveedores'] }); qc.invalidateQueries({ queryKey: ['catalogo'] }); toast.success(r.creado ? 'Producto añadido.' : 'Ya estaba: le he puesto el precio nuevo.'); alGuardar({ ...r.producto, origen: 'catalogo' }) },
+    onError: (e) => toast.error((e as Error).message),
+  })
+  const etiqueta = 'mb-1 block text-xs font-semibold text-gris-600'
+  return (
+    <form className="mt-3 rounded-xl border border-gris-200 bg-white p-3" onSubmit={(e) => { e.preventDefault(); guardar.mutate() }}>
+      <div className="flex items-center justify-between gap-2">
+        <h4 className="font-display text-sm font-bold">Añadir un producto</h4>
+        <button type="button" onClick={alCerrar} className="text-gris-400 hover:text-tinta" aria-label="Cerrar"><X className="size-4" /></button>
+      </div>
+      <label className={etiqueta + ' mt-2'} htmlFor="pn-pegado">Truco: copia el texto del producto en la web y pégalo aquí</label>
+      <div className="flex gap-2">
+        <textarea id="pn-pegado" rows={2} className={entradaClase + ' !py-2 text-xs'} value={pegado} onChange={(e) => setPegado(e.target.value)} placeholder="Nombre, precio, referencia…" />
+        <Boton type="button" variante="secundario" className="self-start !px-3 !py-2 text-xs" disabled={pegado.trim().length < 5} cargando={leer.isPending} onClick={() => leer.mutate()}>Rellenar</Boton>
+      </div>
+      <div className="mt-3 grid gap-2 sm:grid-cols-2">
+        <div className="sm:col-span-2"><label className={etiqueta} htmlFor="pn-nombre">Nombre</label><input id="pn-nombre" className={entradaClase + ' !py-2'} value={d.nombre} onChange={(e) => campo('nombre', e.target.value)} placeholder={inicial} /></div>
+        <div><label className={etiqueta} htmlFor="pn-prov">Proveedor</label><input id="pn-prov" list="pn-provs" className={entradaClase + ' !py-2'} value={d.proveedor} onChange={(e) => campo('proveedor', e.target.value)} /><datalist id="pn-provs">{[...new Set(['OBRAMAT', ...proveedores])].map((n) => <option key={n} value={n} />)}</datalist></div>
+        <div><label className={etiqueta} htmlFor="pn-marca">Marca</label><input id="pn-marca" className={entradaClase + ' !py-2'} value={d.marca} onChange={(e) => campo('marca', e.target.value)} placeholder="Ej.: Schneider" /></div>
+        <div><label className={etiqueta} htmlFor="pn-ref">Referencia (si la tiene)</label><input id="pn-ref" className={entradaClase + ' !py-2'} value={d.referencia} onChange={(e) => campo('referencia', e.target.value)} /></div>
+        <div>
+          <label className={etiqueta} htmlFor="pn-precio">Precio</label>
+          <div className="flex items-center gap-3">
+            <input id="pn-precio" inputMode="decimal" className={entradaClase + ' !w-28 !py-2'} value={d.precio} onChange={(e) => campo('precio', e.target.value)} placeholder="5,81" />
+            <label className="flex items-center gap-1 text-xs text-gris-600"><input type="radio" name="pn-iva" checked={!d.conIva} onChange={() => campo('conIva', false)} /> sin IVA</label>
+            <label className="flex items-center gap-1 text-xs text-gris-600"><input type="radio" name="pn-iva" checked={d.conIva} onChange={() => campo('conIva', true)} /> con IVA</label>
+          </div>
+        </div>
+        <div><label className={etiqueta} htmlFor="pn-ud">Se vende por</label><select id="pn-ud" className={entradaClase + ' !py-2'} value={d.unidad} onChange={(e) => campo('unidad', e.target.value)}><option value="ud">Unidad</option><option value="m">Metro</option></select></div>
+        <div className="sm:col-span-2"><label className={etiqueta} htmlFor="pn-desc">Descripción (opcional): para qué sirve, medidas, detalles</label><textarea id="pn-desc" rows={2} maxLength={1000} className={entradaClase + ' !py-2'} value={d.descripcion} onChange={(e) => campo('descripcion', e.target.value)} placeholder="Ej.: Cuadro de superficie de 2 filas, para viviendas" /></div>
+        <div className="sm:col-span-2"><label className={etiqueta} htmlFor="pn-img">Foto (opcional): enlace de la imagen</label><input id="pn-img" className={entradaClase + ' !py-2'} value={d.imagen} onChange={(e) => campo('imagen', e.target.value)} placeholder="https://…  (clic derecho en la foto › Copiar dirección de la imagen)" /></div>
+        <div className="sm:col-span-2"><label className={etiqueta} htmlFor="pn-url">Enlace a la web (opcional)</label><input id="pn-url" className={entradaClase + ' !py-2'} value={d.url} onChange={(e) => campo('url', e.target.value)} placeholder="https://…" /></div>
+      </div>
+      <p className="mt-2 text-xs text-gris-500">Obramat enseña el precio «sin IVA» para profesionales: pon ese. Se guarda con la fecha de hoy.</p>
+      <div className="mt-2 flex justify-end gap-2">
+        <Boton type="button" variante="suave" className="!px-3 !py-2 text-sm" onClick={alCerrar}>Cancelar</Boton>
+        <Boton type="submit" className="!px-4 !py-2 text-sm" cargando={guardar.isPending} disabled={d.nombre.trim().length < 3 || !d.precio.trim()}>Guardar y elegir</Boton>
+      </div>
+    </form>
+  )
+}
+
+/** «Para qué sirve»: al pasar el cursor (o pulsar el ?) sale qué es esa línea y por qué está en este presupuesto. La escribe la IA la primera vez y se guarda. */
+function AyudaLinea({ lineaId, producto, children }: { lineaId: number; producto: number | null; children: ReactNode }) {
+  const { id } = useParams()
+  const [abierta, setAbierta] = useState(false)
+  const t = useRef<number | undefined>(undefined)
+  const q = useQuery({
+    queryKey: ['ayuda-linea', id, lineaId, producto],
+    enabled: abierta, staleTime: Infinity, retry: false,
+    queryFn: () => api<{ sirve: string; aqui: string }>(`presupuestos/${id}/lineas/${lineaId}/ayuda`),
+  })
+  const abrir = () => { window.clearTimeout(t.current); t.current = window.setTimeout(() => setAbierta(true), 350) }
+  const cerrar = () => { window.clearTimeout(t.current); t.current = window.setTimeout(() => setAbierta(false), 150) }
+  const quedarse = () => window.clearTimeout(t.current)
+  return (
+    <span className="relative" onMouseEnter={abrir} onMouseLeave={cerrar} onKeyDown={(e) => { if (e.key === 'Escape') setAbierta(false) }}>
+      {children}
+      <button type="button" aria-label="Para qué sirve" aria-expanded={abierta} onClick={() => { window.clearTimeout(t.current); setAbierta((v) => !v) }}
+        className="ml-1.5 inline-grid size-5 translate-y-0.5 place-items-center rounded-full text-gris-400 transition hover:bg-azul-50 hover:text-azul-600 focus-visible:text-azul-600"><HelpCircle className="size-4" /></button>
+      {abierta && (
+        <span role="tooltip" onMouseEnter={quedarse} onMouseLeave={cerrar} className="absolute left-0 top-full z-30 mt-1.5 block w-80 max-w-[85vw] rounded-xl border border-gris-200 bg-white p-3 text-left text-sm font-normal leading-snug text-tinta shadow-lg">
+          {q.isLoading && <span className="block text-gris-500">Pensando para qué sirve…</span>}
+          {q.error && <span className="block text-gris-500">{(q.error as Error).message}</span>}
+          {q.data && (
+            <>
+              <span className="block text-[11px] font-bold uppercase tracking-wide text-azul-600">Para qué sirve</span>
+              <span className="block">{q.data.sirve}</span>
+              {q.data.aqui && <><span className="mt-2 block text-[11px] font-bold uppercase tracking-wide text-azul-600">En este presupuesto</span><span className="block">{q.data.aqui}</span></>}
+            </>
+          )}
+        </span>
+      )}
+    </span>
   )
 }
 
@@ -798,6 +1360,8 @@ function OtrasOpciones({ l, alElegir }: { l: Linea; alElegir: (a: Alternativa) =
 function FilaLinea({ l, req, esAdmin, alCambiar, alFijar, guardando, seleccion }: { l: Linea; req?: Requerimiento; esAdmin: boolean; alCambiar: (c: Record<string, unknown>) => void; alFijar?: () => void; guardando: boolean; seleccion?: { marcada: boolean; alMarcar: () => void } }) {
   const [editando, setEditando] = useState(false)
   const [cambiando, setCambiando] = useState(false)
+  const [equivalente, setEquivalente] = useState(false)
+  const [revisando, setRevisando] = useState(false)
   const [creando, setCreando] = useState(false)
   const [cant, setCant] = useState(String(l.cantidad))
   const [precio, setPrecio] = useState(String(l.precio_unitario))
@@ -828,8 +1392,8 @@ function FilaLinea({ l, req, esAdmin, alCambiar, alFijar, guardando, seleccion }
   }
 
   return (
-    <motion.div layout initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
-      className={clsx('rounded-2xl border bg-white p-4 shadow-tarjeta transition sm:p-5', descartada ? 'border-gris-200 opacity-60' : sinPrecio || l.estado === 'DATO_PENDIENTE' ? 'border-amarillo-300' : 'border-gris-200/80', guardando && 'animate-pulse')}>
+    <motion.div layout id={'linea-' + l.id} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
+      className={clsx('scroll-mt-24 rounded-2xl border bg-white p-4 shadow-tarjeta transition sm:p-5', descartada ? 'border-gris-200 opacity-60' : sinPrecio || l.estado === 'DATO_PENDIENTE' ? 'border-amarillo-300' : 'border-gris-200/80', guardando && 'animate-pulse')}>
       <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
         {seleccion && <input type="checkbox" className="mt-2.5 size-5 shrink-0 accent-azul-500" checked={seleccion.marcada} onChange={seleccion.alMarcar} aria-label={'Elegir ' + l.concepto} />}
         <Foto src={l.imagen} alt={l.concepto} className="size-14 sm:size-16" relleno={
@@ -838,7 +1402,7 @@ function FilaLinea({ l, req, esAdmin, alCambiar, alFijar, guardando, seleccion }
           </div>} />
         <div className="min-w-0 flex-1 basis-[14rem] [overflow-wrap:anywhere]">
           <div className="flex flex-wrap items-center gap-2">
-            <span className={clsx('font-semibold leading-snug', descartada && 'line-through')}>{l.concepto}</span>
+            <AyudaLinea lineaId={l.id} producto={l.referencia_id ?? null}><span className={clsx('font-semibold leading-snug', descartada && 'line-through')}>{l.concepto}</span></AyudaLinea>
             <EstadoLineaChip estado={l.estado} />
             {!editando && (
               <div className="ml-auto text-right sm:hidden">
@@ -848,6 +1412,7 @@ function FilaLinea({ l, req, esAdmin, alCambiar, alFijar, guardando, seleccion }
             )}
           </div>
           <div className="mt-1 text-xs text-gris-400">{[l.tipo === 'PRODUCTO' ? 'Material' : 'Servicio', l.codigo, l.fuente].filter(Boolean).join(' · ')}</div>
+          {l.descripcion && (l.tipo === 'PRODUCTO' || l.fuente === 'MANUAL') && <p className="mt-1 line-clamp-2 text-xs text-gris-500 [overflow-wrap:anywhere]">{l.descripcion}</p>}
           {l.aviso && <p className="mt-2 flex gap-1.5 text-sm text-amarillo-600"><AlertTriangle className="mt-0.5 size-4 shrink-0" />{l.aviso}</p>}
           {sinPrecio && <p className="mt-2 text-xs text-gris-500">No hemos encontrado un precio para esto. Elige una de las «Otras opciones», busca otro con «Cambiar», o pon tú el precio en «Poner datos».</p>}
           {l.manual && l.requerimiento_id !== null && (
@@ -885,15 +1450,21 @@ function FilaLinea({ l, req, esAdmin, alCambiar, alFijar, guardando, seleccion }
         </div>
       ) : (
         <div className="mt-3 flex flex-wrap gap-1.5 sm:pl-12">
-          {l.estado !== 'ACEPTADO' && !descartada && !sinPrecio && l.estado !== 'DATO_PENDIENTE' && <Boton variante="secundario" className="!px-3 !py-1.5 text-xs" icono={<CheckCircle2 className="size-3.5" />} onClick={() => alCambiar({ estado: 'ACEPTADO' })}>Dar por buena</Boton>}
+          {l.estado === 'REVISION' && !descartada && <Boton variante="principal" className="!px-3 !py-1.5 text-xs" icono={<ClipboardCheck className="size-3.5" />} onClick={() => setRevisando(!revisando)}>{revisando ? 'Cerrar la revisión' : 'Revisar esta línea'}</Boton>}
+          {l.estado !== 'ACEPTADO' && l.estado !== 'REVISION' && !descartada && !sinPrecio && l.estado !== 'DATO_PENDIENTE' && <Boton variante="secundario" className="!px-3 !py-1.5 text-xs" icono={<CheckCircle2 className="size-3.5" />} onClick={() => alCambiar({ estado: 'ACEPTADO' })}>Dar por buena</Boton>}
           <Boton variante="suave" className="!px-3 !py-1.5 text-xs" icono={<Pencil className="size-3.5" />} onClick={() => { setCant(String(l.cantidad)); setPrecio(String(l.precio_unitario)); setUnidad(l.unidad ?? ''); setEditando(true) }}>{sinPrecio || l.estado === 'DATO_PENDIENTE' ? 'Poner datos' : 'Editar'}</Boton>
           {l.estado === 'SERVICIO_NO_ENCONTRADO' && esAdmin && <Boton variante="secundario" className="!px-3 !py-1.5 text-xs" icono={<PlusCircle className="size-3.5" />} onClick={() => setCreando(true)}>Crear este servicio</Boton>}
           {!descartada && !buscadorFijo && <Boton variante="suave" className="!px-3 !py-1.5 text-xs" icono={<Repeat2 className="size-3.5" />} onClick={() => setCambiando(!cambiando)}>Cambiar {l.tipo === 'PRODUCTO' ? 'producto' : 'servicio'}</Boton>}
+          {!descartada && l.tipo === 'PRODUCTO' && l.referencia_id && <Boton variante="suave" className="!px-3 !py-1.5 text-xs" icono={<ArrowLeftRight className="size-3.5" />} onClick={() => setEquivalente(!equivalente)}>Mismo en otro proveedor</Boton>}
           {esAdmin && !descartada && !sinPrecio && l.estado !== 'DATO_PENDIENTE' && <Boton variante="suave" className="!px-3 !py-1.5 text-xs" icono={<Pin className="size-3.5" />} onClick={() => alFijar?.()}>Usar siempre este</Boton>}
           {descartada
             ? <Boton variante="suave" className="!px-3 !py-1.5 text-xs" icono={<Undo2 className="size-3.5" />} onClick={() => alCambiar({ estado: 'REVISION' })}>Recuperar</Boton>
             : <Boton variante="suave" className="!px-3 !py-1.5 text-xs hover:!text-rojo" icono={<Trash2 className="size-3.5" />} onClick={() => alCambiar({ estado: 'DESCARTADO' })}>Descartar</Boton>}
         </div>
+      )}
+      {revisando && l.estado === 'REVISION' && !editando && <RevisarLinea l={l} alCerrar={() => setRevisando(false)} />}
+      {equivalente && !editando && l.referencia_id && (
+        <EquivalenteEn productoId={l.referencia_id} proveedorActual={l.fuente ?? ''} concepto={l.concepto} alCerrar={() => setEquivalente(false)} alElegir={(c) => { setEquivalente(false); alCambiar({ elegir: { fuente: c.fuente, id: c.id } }) }} />
       )}
       {(cambiando || buscadorFijo) && !editando && (
         <BuscadorElemento tipo={l.tipo} inicial={req?.busqueda || req?.concepto || l.concepto} autoBuscar={!buscadorFijo} sinCerrar={buscadorFijo} alCerrar={() => setCambiando(false)} alElegir={(c) => { setCambiando(false); alCambiar({ elegir: { fuente: c.fuente, id: c.id } }) }}
