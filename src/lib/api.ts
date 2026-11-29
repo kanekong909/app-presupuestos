@@ -66,7 +66,7 @@ export interface Requerimiento {
 }
 
 /** Algo que falta saber del pedido. Si trae «confirmar», el técnico debe confirmarlo o corregirlo antes de continuar. */
-export interface DatoFaltante { campo: string; pregunta: string; confirmar?: string; corregir?: string; confirmar_texto?: string }
+export interface DatoFaltante { campo: string; pregunta: string; confirmar?: string; corregir?: string; confirmar_texto?: string; /** Respuestas rápidas para contestar con un clic. */ opciones?: string[] }
 
 export interface Interpretacion {
   finalidad: string
@@ -102,9 +102,30 @@ export interface Linea {
   aviso: string | null
   alternativas: Alternativa[]
   manual: boolean
+  /** Una persona ha comprobado que es el producto o servicio que toca (sale en verde). */
+  verificada?: boolean
+  seccion?: string | null   // el trabajo al que pertenece («Cargador de coche»…): solo para ordenar por dentro
+  /** La página del producto en la web del proveedor, si se conoce (Novelec). */
+  ficha?: string | null
   imagen?: string | null
+  /** La marca del producto (guardada o leída del nombre). */
+  marca?: string | null
+  /** Si es de nuestro ALMACÉN: cuánto queda en stock. */
+  stock?: number | null
   grupo_id: number | null
   estado: EstadoLinea
+}
+
+/** Un aviso de la segunda revisión. lineas: ids de las líneas afectadas; buscar: qué buscar para añadirlo o cambiarlo. */
+export interface AvisoRevision {
+  id: string
+  tipo: 'falta' | 'cantidad' | 'compatibilidad' | 'marca' | 'sobra' | 'otro'
+  importancia: 'alta' | 'media' | 'baja'
+  mensaje: string
+  lineas: number[]
+  buscar: string
+  tipo_linea: 'PRODUCTO' | 'SERVICIO'
+  estado: 'pendiente' | 'resuelto' | 'descartado'
 }
 
 /** Otra opción que el sistema propone para una línea (con el precio de venta de una unidad, para compararla con el de la línea). */
@@ -141,6 +162,8 @@ export interface Presupuesto {
   /** Las reglas que se le pasaron a la IA al calcular (null = presupuesto anterior, que no lo guardó). */
   reglas_usadas?: { nombre: string; condicion: string; accion: string }[] | null
   servicio_clim_codigo?: string | null
+  /** La segunda revisión del presupuesto completo (la IA busca lo que falta, sobra o no cuadra), o null si no se ha hecho. */
+  revision?: { fecha: string; avisos: AvisoRevision[] } | null
   condiciones_pago?: { modalidad: string; plazos: { porcentaje: number; cuando: string; importe: number; texto: string }[]; nota: string | null; predeterminada?: boolean } | null
   /** La cuenta a la que se paga (Ajustes), para el PDF. */
   datos_bancarios?: { titular: string; iban: string } | null
@@ -161,6 +184,11 @@ export interface Presupuesto {
   created_at: string
   creado_por: string | null
   datos_pendientes: DatoFaltante[]
+  /** Si está trabajando por detrás («interpretando», «calculando») y, si falló, por qué. */
+  procesando?: string | null
+  procesando_error?: string | null
+  /** Por dónde va el cálculo por pasos («Buscando el material (8 de 24)…»). */
+  procesando_paso?: string | null
   interpretacion: { confirmado: boolean; ediciones: number; datos: Interpretacion } | null
   lineas: Linea[]
   grupos: Grupo[]
@@ -199,6 +227,10 @@ export interface Candidato {
   /** La marca (guardada o leída del nombre: «marca_deducida»). */
   marca?: string | null
   marca_deducida?: boolean
+  /** En la búsqueda a mano: no tiene todas las palabras escritas (sale aparte, como «parecido»). */
+  parecido?: boolean
+  /** Solo los de nuestro ALMACÉN: cuánto hay en stock. */
+  stock?: number | null
   descripcion?: string | null
 }
 
@@ -264,7 +296,11 @@ export interface TrabajoTipo {
   creado_por: string | null
   created_at: string
   importe: number
-  lineas: { id: number; proporcional: boolean; tipo: 'PRODUCTO' | 'SERVICIO'; concepto: string; cantidad: number; unidad: string | null; libre: boolean; precio_unitario: number | null; disponible: boolean; importe: number }[]
+  /** Si los materiales que van juntos son de marcas distintas (no cuentan cables, tubos…), cuáles hay y cuál es la buena. */
+  mezcla_marcas?: boolean
+  marca_principal?: string | null
+  marcas?: { marca: string | null; n: number }[]
+  lineas: { id: number; proporcional: boolean; marca?: string | null; rompe_marca?: boolean; tipo: 'PRODUCTO' | 'SERVICIO'; concepto: string; cantidad: number; unidad: string | null; libre: boolean; precio_unitario: number | null; disponible: boolean; importe: number }[]
 }
 
 /** Una nota de la biblioteca (Admin › Notas). */

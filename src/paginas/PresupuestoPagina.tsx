@@ -1,8 +1,8 @@
 // UN PRESUPUESTO — primero se confirma lo que ha entendido la IA (borrador); después se revisan y corrigen las líneas.
 import { clsx } from 'clsx'
 import { AnimatePresence, motion } from 'motion/react'
-import { AlertTriangle, ArrowLeft, ArrowLeftRight, ClipboardCheck, ClipboardCopy, ClipboardList, ScrollText, Check, CheckCircle2, ChevronDown, FileText, Bookmark, Layers, HelpCircle, Package, Pencil, Pin, Plus, PlusCircle, RefreshCw, Repeat2, Search, Trash2, Undo2, Wrench, X } from 'lucide-react'
-import { useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { AlertTriangle, ArrowLeft, ArrowUp, ShieldCheck, Loader2, ArrowLeftRight, ExternalLink, FolderOpen, Table2, List, ClipboardCheck, ClipboardCopy, ClipboardList, ScrollText, Check, CheckCircle2, ChevronDown, FileText, Bookmark, Layers, HelpCircle, Package, Pencil, Pin, Plus, PlusCircle, RefreshCw, Repeat2, Search, Trash2, Undo2, Wrench, X } from 'lucide-react'
+import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -18,7 +18,7 @@ import { FormServicio } from './admin/Servicios'
 import { useSesion } from '../lib/sesion'
 import { EstadoLineaChip, EstadoPresupuestoChip, Trabajando, nombreEstadoPresupuesto } from '../componentes/estados'
 import { NumeroAnimado } from '../componentes/NumeroAnimado'
-import { api, ErrorApi, ESTADOS_PRESUPUESTO, LINEAS_SERVICIO, type Alternativa, type Candidato, type Nota, type NotaPresupuesto, type Grupo, type Linea, type Presupuesto, type Proveedor, type TrabajoTipo, type Requerimiento, type ServicioBase } from '../lib/api'
+import { api, ErrorApi, ESTADOS_PRESUPUESTO, LINEAS_SERVICIO, type Alternativa, type AvisoRevision, type Candidato, type DatoFaltante, type Nota, type NotaPresupuesto, type Grupo, type Linea, type Presupuesto, type Proveedor, type TrabajoTipo, type Requerimiento, type ServicioBase } from '../lib/api'
 import { cantidad, eur, fecha } from '../lib/formato'
 
 export function PresupuestoPagina() {
@@ -27,7 +27,43 @@ export function PresupuestoPagina() {
   const { usuario } = useSesion()
   const clave = ['presupuesto', id]
   const qc = useQueryClient()
-  const q = useQuery({ queryKey: clave, queryFn: () => api<{ presupuesto: Presupuesto }>('presupuestos/' + id) })
+  // Mientras trabaja por detrás (interpretar, calcular…), se vuelve a preguntar cada 2,5 s hasta que termine
+  const q = useQuery({ queryKey: clave, queryFn: () => api<{ presupuesto: Presupuesto }>('presupuestos/' + id), refetchInterval: (c) => { const pr = c.state.data?.presupuesto?.procesando; return pr && pr !== 'calculando' ? 2500 : false } })   // «calculando» avanza solo (abajo)
+  const procesando = q.data?.presupuesto?.procesando ?? null
+  // El cálculo va POR PASOS cortos: mientras esté «calculando», se le pide al servidor el siguiente paso, uno detrás de otro, hasta que termine
+  const avanzando = useRef(false)
+  useEffect(() => {
+    if (procesando !== 'calculando' || avanzando.current) return
+    avanzando.current = true
+    let vivo = true
+    void (async () => {
+      while (vivo) {
+        try {
+          const r = await api<{ presupuesto: Presupuesto }>(`presupuestos/${id}/avanzar`, { metodo: 'POST' })
+          if (!vivo) break
+          qc.setQueryData(['presupuesto', id], r)
+          if (!r.presupuesto.procesando) break
+          await new Promise((listo) => setTimeout(listo, 400))
+        } catch {
+          await new Promise((listo) => setTimeout(listo, 3000))   // un fallo de red: se vuelve a intentar
+        }
+      }
+      avanzando.current = false
+    })()
+    return () => { vivo = false; avanzando.current = false }
+  }, [procesando, id, qc])
+  const antes = useRef<string | null>(null)
+  const [sinVentana, setSinVentana] = useState(false)   // las respuestas rápidas de «Falta saber» esperan con un aviso pequeño, no con la ventana grande
+  useEffect(() => {
+    const ahora = q.data?.presupuesto
+    if (antes.current && !ahora?.procesando) {   // acaba de terminar
+      if (ahora?.procesando_error) toast.error(ahora.procesando_error)
+      else toast.success(antes.current === 'calculando' ? 'Presupuesto calculado' : antes.current === 'revisando' ? 'Revisión terminada' : 'Interpretación lista')
+      qc.invalidateQueries({ queryKey: ['presupuestos'] })
+      setSinVentana(false)
+    }
+    antes.current = ahora?.procesando ?? null
+  }, [q.data, qc])
 
   const [trabajando, setTrabajando] = useState<string[] | null>(null)
   const alResponder = (r: { presupuesto: Presupuesto }) => {
@@ -36,8 +72,11 @@ export function PresupuestoPagina() {
   }
   const alFallar = (e: unknown) => toast.error(e instanceof ErrorApi ? e.message : 'No se ha podido hacer.')
   const accion = (ruta: string, cuerpo?: unknown, metodo: 'POST' | 'PATCH' = 'POST') => api<{ presupuesto: Presupuesto }>(`presupuestos/${id}/${ruta}`, { metodo, cuerpo })
+  // Lo largo (IA, búsquedas) se hace por detrás: la API contesta al momento y la página espera preguntando
+  const largo = (ruta: string, cuerpo?: unknown) => api<{ presupuesto: Presupuesto }>(`presupuestos/${id}/${ruta}?segundo_plano=1`, { metodo: 'POST', cuerpo })
 
-  const editar = useMutation({ mutationFn: (cambio: string) => accion('editar', { cambio }), onSuccess: (r) => { alResponder(r); toast.success('Interpretación actualizada') }, onError: alFallar, onSettled: () => setTrabajando(null) })
+  const editar = useMutation({ mutationFn: (cambio: string) => largo('editar', { cambio }), onSuccess: alResponder, onError: alFallar, onSettled: () => setTrabajando(null) })
+  const reinterpretar = useMutation({ mutationFn: () => largo('reinterpretar'), onSuccess: alResponder, onError: alFallar })
   const [quitando, setQuitando] = useState<{ id: number | string; concepto: string; tipo: string } | null>(null)
   const [repetirTipo, setRepetirTipo] = useState<{ trabajoId: number; cantidad: number; mensaje: string } | null>(null)
   const quitarReq = useMutation({
@@ -45,8 +84,14 @@ export function PresupuestoPagina() {
     onSuccess: (r) => { alResponder(r); setQuitando(null); toast.success('Quitado de la lista') },
     onError: alFallar,
   })
-  const confirmar = useMutation({ mutationFn: () => accion('confirmar'), onSuccess: (r) => { alResponder(r); toast.success('Presupuesto calculado') }, onError: alFallar, onSettled: () => setTrabajando(null) })
-  const recalcular = useMutation({ mutationFn: () => accion('recalcular'), onSuccess: (r) => { alResponder(r); toast.success('Presupuesto recalculado') }, onError: alFallar, onSettled: () => setTrabajando(null) })
+  const confirmar = useMutation({ mutationFn: () => largo('confirmar'), onSuccess: alResponder, onError: alFallar, onSettled: () => setTrabajando(null) })
+  const recalcular = useMutation({ mutationFn: () => largo('recalcular'), onSuccess: alResponder, onError: alFallar, onSettled: () => setTrabajando(null) })
+  // Segunda revisión: otra vez a mano (por detrás, con un aviso pequeño en su panel) y marcar sus avisos
+  const revisar = useMutation({ mutationFn: () => largo('revisar'), onSuccess: alResponder, onError: alFallar })
+  const marcarAviso = useMutation({
+    mutationFn: ({ aid, estado }: { aid: string; estado: AvisoRevision['estado'] }) => api<{ presupuesto: Presupuesto }>(`presupuestos/${id}/revision/${aid}`, { metodo: 'PATCH', cuerpo: { estado } }),
+    onSuccess: alResponder, onError: alFallar,
+  })
   const estado = useMutation({ mutationFn: (e: string) => accion('estado', { estado: e }), onSuccess: alResponder, onError: alFallar })
   const eliminar = useMutation({
     mutationFn: () => api('presupuestos/' + id, { metodo: 'DELETE' }),
@@ -65,6 +110,16 @@ export function PresupuestoPagina() {
   })
   // Unificar partidas: se marcan varias y se convierten en una sola para el cliente
   const [seleccion, setSeleccion] = useState<number[] | null>(null)
+  // «Lista» (tarjetas) o «Tabla» para ir comprobando línea a línea; se recuerda en este navegador
+  const [vista, setVistaEstado] = useState<'lista' | 'tabla'>(() => { try { return localStorage.getItem('vista-lineas') === 'tabla' ? 'tabla' : 'lista' } catch { return 'lista' } })
+  const setVista = (v: 'lista' | 'tabla') => { setVistaEstado(v); try { localStorage.setItem('vista-lineas', v) } catch { /* sin almacenamiento */ } }
+  const [orden, setOrdenEstado] = useState<'trabajo' | 'tipo'>(() => { try { return localStorage.getItem('orden-lineas') === 'tipo' ? 'tipo' : 'trabajo' } catch { return 'trabajo' } })
+  const setOrden = (v: 'trabajo' | 'tipo') => { setOrdenEstado(v); try { localStorage.setItem('orden-lineas', v) } catch { /* sin almacenamiento */ } }
+  const renombrar = useMutation({
+    mutationFn: ({ de, a }: { de: string; a: string }) => api<{ presupuesto: Presupuesto }>(`presupuestos/${id}/secciones`, { metodo: 'PATCH', cuerpo: { de, a } }),
+    onSuccess: alResponder,
+    onError: alFallar,
+  })
   const [unificando, setUnificando] = useState(false)
   const [eligiendoTipo, setEligiendoTipo] = useState(false)
   const guardarTipo = useMutation({
@@ -73,8 +128,8 @@ export function PresupuestoPagina() {
     onError: alFallar,
   })
   const aplicarTipo = useMutation({
-    mutationFn: ({ trabajoId, repetir, cantidad = 1 }: { trabajoId: number; repetir?: boolean; cantidad?: number }) => api<{ presupuesto: Presupuesto; omitidas: string[] }>(`presupuestos/${id}/trabajo-tipo`, { metodo: 'POST', cuerpo: { trabajo_id: trabajoId, repetir: !!repetir, cantidad } }),
-    onSuccess: (r) => { alResponder(r); setEligiendoTipo(false); setAnadiendo(null); toast.success(r.omitidas.length ? `Añadido, pero se omitió lo que ya no está en el catálogo: ${r.omitidas.join('; ')}` : 'Compuesto añadido') },
+    mutationFn: ({ trabajoId, repetir, cantidad = 1 }: { trabajoId: number; repetir?: boolean; cantidad?: number }) => api<{ presupuesto: Presupuesto; omitidas: string[]; tachadas?: string[] }>(`presupuestos/${id}/trabajo-tipo`, { metodo: 'POST', cuerpo: { trabajo_id: trabajoId, repetir: !!repetir, cantidad } }),
+    onSuccess: (r) => { alResponder(r); setEligiendoTipo(false); setAnadiendo(null); toast.success(r.omitidas.length ? `Añadido, pero se omitió lo que ya no está en el catálogo: ${r.omitidas.join('; ')}` : 'Compuesto añadido'); if (r.tachadas?.length) toast.info(r.tachadas.length === 1 ? `Se ha tachado «${r.tachadas[0]}»: ya va dentro del compuesto.` : `Se han tachado ${r.tachadas.length} líneas que ya van dentro del compuesto: ${r.tachadas.join('; ')}.`, { duration: 8000 }) },
     onError: (e, v) => {
       // ya hay una partida igual: se pregunta antes de duplicarla
       if (e instanceof ErrorApi && e.status === 409 && e.message.startsWith('Ya hay una partida')) setRepetirTipo({ trabajoId: v.trabajoId, cantidad: v.cantidad ?? 1, mensaje: e.message })
@@ -97,6 +152,7 @@ export function PresupuestoPagina() {
     onError: alFallar,
   })
   const [anadiendo, setAnadiendo] = useState<'PRODUCTO' | 'SERVICIO' | null>(null)
+  const [anadirBuscando, setAnadirBuscando] = useState('')   // lo que la segunda revisión dice que falta: el buscador se abre con eso escrito
   const anadir = useMutation({
     mutationFn: (cuerpo: Record<string, unknown>) => api<{ presupuesto: Presupuesto }>(`presupuestos/${id}/lineas`, { metodo: 'POST', cuerpo }),
     onSuccess: (r) => { alResponder(r); setAnadiendo(null); toast.success('Línea añadida') },
@@ -114,10 +170,20 @@ export function PresupuestoPagina() {
   const p = q.data.presupuesto
   const confirmado = p.interpretacion?.confirmado ?? false
   const interp = p.interpretacion?.datos
+  const nombresSeccion = seccionesDe(p.lineas)
 
   return (
     <div>
-      <Trabajando visible={trabajando !== null} mensajes={trabajando ?? ['Trabajando…']} />
+      <Trabajando visible={trabajando !== null || (!!procesando && !sinVentana && procesando !== 'revisando')} mensajes={trabajando ?? (procesando === 'calculando'
+        ? [p.procesando_paso ?? 'Preparando la búsqueda…']
+        : ['Leyendo el pedido…', 'Entendiendo qué hace falta…', 'Detectando lo que falta por saber…', 'Preparando el resumen…'])} />
+      {p.procesando_error && !procesando && (
+        <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-rojo/30 bg-rojo/5 px-4 py-3 text-sm">
+          <AlertTriangle className="size-4 shrink-0 text-rojo" />
+          <span className="min-w-0 flex-1"><strong>No se ha podido terminar:</strong> {p.procesando_error}</span>
+          {!p.interpretacion && <Boton variante="secundario" className="!px-3 !py-1.5 text-xs" cargando={reinterpretar.isPending} onClick={() => reinterpretar.mutate()}>Volver a interpretar</Boton>}
+        </div>
+      )}
       <Confirmar abierto={quitando !== null} titulo={quitando?.tipo === 'servicio' ? '¿Quitar este servicio?' : '¿Quitar este material?'} icono={<Trash2 className="size-6" />} tono="peligro"
         textoConfirmar="Sí, quitar" cargando={quitarReq.isPending} alCancelar={() => setQuitando(null)} alConfirmar={() => quitando && quitarReq.mutate(quitando.id)}>
         <p>Se quita <strong>«{quitando?.concepto}»</strong> de lo entendido y no entrará en el presupuesto.</p>
@@ -205,24 +271,10 @@ export function PresupuestoPagina() {
             </div>
           )}
           {p.datos_pendientes.length > 0 && !confirmado && (
-            <div className="mt-5 rounded-xl bg-amarillo-100/70 p-4">
-              <div className="mb-2 flex items-center gap-2 text-sm font-bold text-amarillo-600"><HelpCircle className="size-4" /> Falta saber</div>
-              <ul className="space-y-3 text-sm text-tinta">{p.datos_pendientes.map((d, i) => (
-                <li key={i}>
-                  <div className="flex gap-2"><span className="text-amarillo-600">•</span>{d.pregunta}</div>
-                  {d.confirmar && (
-                    <div className="mt-2 flex flex-wrap gap-2 pl-4">
-                      <Boton variante="secundario" className="!px-3 !py-1.5 text-xs" icono={<Check className="size-3.5" />} cargando={confirmarDato.isPending && confirmarDato.variables === d.confirmar}
-                        onClick={() => confirmarDato.mutate(d.confirmar as string)}>{d.confirmar_texto ?? 'Sí, es correcto así'}</Boton>
-                      {d.corregir && <Boton variante="suave" className="!px-3 !py-1.5 text-xs" icono={<Pencil className="size-3.5" />}
-                        onClick={() => { setTrabajando(['Aplicando tu cambio…', 'Volviendo a interpretar…']); editar.mutate(d.corregir as string) }}>{d.campo === 'variantes_juntas' ? 'Sí, separarlos' : d.campo === 'solo_material' ? 'Sí, añadir la instalación' : 'Corregirlo: ' + d.corregir.charAt(0).toLowerCase() + d.corregir.slice(1)}</Boton>}
-                    </div>
-                  )}
-                </li>
-              ))}</ul>
-              {!confirmado && p.datos_pendientes.some((d) => d.confirmar) && <p className="mt-3 text-xs font-semibold text-amarillo-600">Para continuar hay que confirmar o corregir lo marcado arriba.</p>}
-              {!confirmado && !p.datos_pendientes.some((d) => d.confirmar) && <p className="mt-3 text-xs text-gris-600">Puedes contestarlo abajo, en «Seguir editando», o continuar y completarlo después en las líneas.</p>}
-            </div>
+            <FaltaSaber datos={p.datos_pendientes} ocupado={editar.isPending || procesando === 'interpretando'} confirmando={confirmarDato.isPending ? (confirmarDato.variables as string) : null}
+              alConfirmar={(c) => confirmarDato.mutate(c)}
+              alCorregir={(t) => { setTrabajando(['Aplicando tu cambio…', 'Volviendo a interpretar…']); editar.mutate(t) }}
+              alResponder={(t) => { setSinVentana(true); editar.mutate(t) }} />
           )}
 
           {!confirmado && (
@@ -259,7 +311,9 @@ export function PresupuestoPagina() {
                 {ESTADOS_PRESUPUESTO.map((e) => <option key={e} value={e}>{nombreEstadoPresupuesto(e)}</option>)}
               </select>
               {confirmado && <Boton variante="suave" className="!px-4 !py-2 text-sm" icono={<Bookmark className="size-4" />} onClick={() => setEligiendoTipo(true)}>Compuesto</Boton>}
-              {confirmado && <Boton variante={seleccion ? 'principal' : 'suave'} className="!px-4 !py-2 text-sm" icono={<Layers className="size-4" />} onClick={() => setSeleccion(seleccion ? null : [])}>{seleccion ? 'Cancelar unificar' : 'Unificar partidas'}</Boton>}
+              <Boton variante={vista === 'tabla' ? 'principal' : 'suave'} className="!px-4 !py-2 text-sm" icono={vista === 'tabla' ? <List className="size-4" /> : <Table2 className="size-4" />} onClick={() => { setVista(vista === 'tabla' ? 'lista' : 'tabla'); setSeleccion(null) }}
+                title={vista === 'tabla' ? 'Volver a la vista normal' : 'Ver las líneas en una tabla para comprobarlas una a una'}>{vista === 'tabla' ? 'Vista normal' : 'Verificar en tabla'}</Boton>
+              {confirmado && <Boton variante={seleccion ? 'principal' : 'suave'} className="!px-4 !py-2 text-sm" icono={<Layers className="size-4" />} onClick={() => { setVista('lista'); setSeleccion(seleccion ? null : []) }}>{seleccion ? 'Cancelar unificar' : 'Unificar partidas'}</Boton>}
               <CopiarInforme id={p.id} compacto />
               <Boton variante="secundario" className="!px-4 !py-2 text-sm" icono={<RefreshCw className="size-4" />} cargando={recalcular.isPending}
                 onClick={() => { setTrabajando(['Buscando de nuevo…', 'Recalculando precios…']); recalcular.mutate() }}>Recalcular</Boton>
@@ -268,12 +322,21 @@ export function PresupuestoPagina() {
 
           <ReglasUsadas reglas={p.reglas_usadas} />
           <PorRevisar lineas={p.lineas} />
+          <SegundaRevision revision={p.revision ?? null} lineas={p.lineas} trabajando={revisar.isPending || procesando === 'revisando'} ocupado={marcarAviso.isPending}
+            alRevisar={() => revisar.mutate()} alMarcar={(aid, estado) => marcarAviso.mutate({ aid, estado })}
+            alAnadir={(a) => { setVista('lista'); setAnadirBuscando(a.buscar); setAnadiendo(a.tipo_linea); setTimeout(() => document.getElementById('anadir-' + a.tipo_linea)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 150) }}
+            alVerLinea={(lid) => { setVista('lista'); setTimeout(() => { const el = document.getElementById('linea-' + lid); el?.scrollIntoView({ behavior: 'smooth', block: 'center' }); el?.classList.add('ring-2', 'ring-azul-500'); setTimeout(() => el?.classList.remove('ring-2', 'ring-azul-500'), 2500) }, 150) }} />
 
           {seleccion && (
             <div className="mb-4 rounded-xl border border-azul-200 bg-azul-50 px-4 py-3 text-sm text-azul-700">
               <strong>Unificar partidas:</strong> marca con la casilla las partidas (material y/o mano de obra) que son del mismo trabajo. El cliente las verá como una sola, pero aquí se conserva el desglose.
             </div>
           )}
+          {vista === 'tabla' ? (
+            <TablaVerificacion lineas={p.lineas} reqs={interp?.requerimientos ?? []} guardandoId={linea.isPending ? linea.variables?.lineaId ?? null : null}
+              alVerificar={(l, v) => linea.mutate({ lineaId: l.id, cambios: { verificada: v } })}
+              alAbrir={(l) => { setVista('lista'); setTimeout(() => { const el = document.getElementById('linea-' + l.id); el?.scrollIntoView({ behavior: 'smooth', block: 'center' }); el?.classList.add('ring-2', 'ring-azul-500'); setTimeout(() => el?.classList.remove('ring-2', 'ring-azul-500'), 2500) }, 150) }} />
+          ) : (<>
           {p.grupos.length > 0 && (
             <section className="mb-6">
               <div className="mb-3 flex items-center justify-between rounded-xl bg-verde/10 px-4 py-2.5">
@@ -282,12 +345,12 @@ export function PresupuestoPagina() {
               </div>
               <PartidasRepetidas grupos={p.grupos} presupuestoId={p.id} />
               <div className="flex flex-col gap-3">
-                {p.grupos.map((g) => (
+                {[...p.grupos].sort((a, b) => b.id - a.id).map((g) => (   // la partida más nueva, arriba
                   <GrupoUnificado key={g.id} g={g} guardando={editarGrupo.isPending || separar.isPending || eliminarGrupo.isPending}
                     alGuardarTipo={usuario?.rol === 'admin' ? () => guardarTipo.mutate(g.id) : undefined}
                     alEditar={(cambios) => editarGrupo.mutate({ gid: g.id, cambios })} alSeparar={() => separar.mutate(g.id)} alEliminar={() => eliminarGrupo.mutate(g.id)}>
                     {g.lineas.map((lid) => p.lineas.find((x) => x.id === lid)).filter((x): x is Linea => !!x).map((l) => (
-                      <FilaLinea key={l.id} l={l} req={interp?.requerimientos.find((r) => r.id === l.requerimiento_id)} esAdmin={usuario?.rol === 'admin'} guardando={linea.isPending && linea.variables?.lineaId === l.id}
+                      <FilaLinea key={l.id} l={l} req={interp?.requerimientos.find((r) => r.id === l.requerimiento_id)} esAdmin={usuario?.rol === 'admin'} guardando={linea.isPending && linea.variables?.lineaId === l.id} secciones={nombresSeccion}
                         alCambiar={(cambios) => linea.mutate({ lineaId: l.id, cambios })} alFijar={() => fijar.mutate(l.id)} />
                     ))}
                   </GrupoUnificado>
@@ -295,29 +358,75 @@ export function PresupuestoPagina() {
               </div>
             </section>
           )}
-          {([['PRODUCTO', 'Material', Package, 'text-azul-600', 'bg-azul-50'], ['SERVICIO', 'Servicios (mano de obra)', Wrench, 'text-amarillo-600', 'bg-amarillo-100']] as const).map(([tipo, titulo, Icono, tinta, fondo]) => {
-            const lineas = p.lineas.filter((l) => l.tipo === tipo && l.grupo_id === null)
+          {nombresSeccion.length === 0 && p.lineas.some((l) => l.estado !== 'DESCARTADO') && (
+            // Presupuestos de antes (o sin revisar): todavía no tienen secciones. Con un clic, la segunda revisión se las pone.
+            <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-dashed border-azul-200 bg-azul-50/50 px-4 py-2.5 text-sm">
+              <FolderOpen className="size-4 shrink-0 text-azul-600" />
+              <span className="min-w-0 flex-1 text-gris-600">{revisar.isPending || procesando === 'revisando' ? 'Poniendo cada línea en su trabajo… Puedes seguir mirando mientras tanto.' : 'Este presupuesto todavía no está ordenado por trabajos (cargador, cuadro, aire…).'}</span>
+              <Boton variante="secundario" className="!px-3 !py-1.5 text-xs" icono={revisar.isPending || procesando === 'revisando' ? <Loader2 className="size-3.5 animate-spin" /> : <FolderOpen className="size-3.5" />}
+                disabled={revisar.isPending || procesando === 'revisando'} onClick={() => { setOrden('trabajo'); revisar.mutate() }}
+                title="Hace la segunda revisión, que además pone cada línea en su trabajo. Tarda alrededor de medio minuto.">{revisar.isPending || procesando === 'revisando' ? 'Ordenando… (puede tardar un minuto)' : 'Ordenar por trabajo'}</Boton>
+            </div>
+          )}
+          {nombresSeccion.length > 0 && (
+            <div className="mb-3 flex flex-wrap items-center gap-2 text-xs font-semibold text-gris-500">Ordenar las líneas:
+              <div className="inline-flex rounded-lg bg-gris-100 p-0.5">
+                {([['trabajo', 'Por trabajo'], ['tipo', 'Material / Servicios']] as const).map(([v, t]) => (
+                  <button key={v} type="button" onClick={() => setOrden(v)} className={clsx('rounded-md px-2.5 py-1 transition', orden === v ? 'bg-white text-tinta shadow-sm' : 'hover:text-tinta')}>{t}</button>
+                ))}
+              </div>
+            </div>
+          )}
+          {orden === 'trabajo' && nombresSeccion.length > 0 ? (
+            <section>
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-azul-50 px-4 py-2.5">
+                <div className="flex items-center gap-2 font-display font-bold text-azul-700"><FolderOpen className="size-[18px]" /> Por trabajo <span className="text-xs font-semibold opacity-70">· solo para ti: el cliente no ve las secciones</span></div>
+                <div className="flex items-center gap-2">
+                  {(['PRODUCTO', 'SERVICIO'] as const).map((t) => (
+                    <button key={t} type="button" onClick={() => { setAnadirBuscando(''); setAnadiendo(anadiendo === t ? null : t) }} className="inline-flex items-center gap-1 rounded-lg bg-white/70 px-2.5 py-1 text-xs font-bold text-azul-700 transition hover:bg-white"><Plus className="size-3.5" /> {t === 'PRODUCTO' ? 'Material' : 'Servicio'}</button>
+                  ))}
+                </div>
+              </div>
+              {anadiendo && <div id={'anadir-' + anadiendo} className="scroll-mt-28" />}
+              {anadiendo && <div className="mb-4"><AnadirLinea key={anadiendo + anadirBuscando} tipo={anadiendo} inicial={anadirBuscando} ocupado={anadir.isPending || aplicarTipo.isPending} alCerrar={() => setAnadiendo(null)} alAnadir={(c) => anadir.mutate(c)} alCompuesto={(tid, cantidad) => aplicarTipo.mutate({ trabajoId: tid, cantidad })} /></div>}
+              <div className="flex flex-col gap-5">
+                {bloquesPorSeccion(p.lineas.filter((l) => l.grupo_id === null)).map((b) => (
+                  <BloqueSeccion key={b.nombre ?? ''} nombre={b.nombre} n={b.lineas.length} suma={b.suma} ocupado={renombrar.isPending} alRenombrar={(a) => { if (b.nombre) renombrar.mutate({ de: b.nombre, a }) }}>
+                    <AnimatePresence initial={false}>
+                      {b.lineas.map((l) => <FilaLinea key={l.id} l={l} req={interp?.requerimientos.find((r) => r.id === l.requerimiento_id)} esAdmin={usuario?.rol === 'admin'} guardando={linea.isPending && linea.variables?.lineaId === l.id} secciones={nombresSeccion} alCambiar={(cambios) => linea.mutate({ lineaId: l.id, cambios })} alFijar={() => fijar.mutate(l.id)}
+                        seleccion={seleccion && (l.estado === 'ACEPTADO' || l.estado === 'REVISION') ? { marcada: seleccion.includes(l.id), alMarcar: () => setSeleccion((s) => (s ?? []).includes(l.id) ? (s ?? []).filter((x) => x !== l.id) : [...(s ?? []), l.id]) } : undefined} />)}
+                    </AnimatePresence>
+                  </BloqueSeccion>
+                ))}
+              </div>
+            </section>
+          ) : ([['PRODUCTO', 'Material', Package, 'text-azul-600', 'bg-azul-50'], ['SERVICIO', 'Servicios (mano de obra)', Wrench, 'text-amarillo-600', 'bg-amarillo-100']] as const).map(([tipo, titulo, Icono, tinta, fondo]) => {
+            // Lo añadido a mano va ARRIBA, lo más nuevo primero; debajo, lo que calculó la IA en su orden de siempre
+            const sueltas = p.lineas.filter((l) => l.tipo === tipo && l.grupo_id === null)
+            const lineas = [...sueltas.filter((l) => l.requerimiento_id === null).sort((a, b) => b.id - a.id), ...sueltas.filter((l) => l.requerimiento_id !== null)]
             const suma = lineas.filter((l) => l.estado === 'ACEPTADO' || l.estado === 'REVISION').reduce((s, l) => s + l.importe, 0)
             return (
               <section key={tipo} className="mt-6 first:mt-0">
                 <div className={clsx('mb-3 flex items-center justify-between rounded-xl px-4 py-2.5', fondo)}>
                   <div className={clsx('flex items-center gap-2 font-display font-bold', tinta)}><Icono className="size-[18px]" /> {titulo} <span className="text-xs font-semibold opacity-70">· {lineas.length}</span></div>
                   <div className="flex items-center gap-3">
-                    <button type="button" onClick={() => setAnadiendo(anadiendo === tipo ? null : tipo)} className={clsx('inline-flex items-center gap-1 rounded-lg bg-white/70 px-2.5 py-1 text-xs font-bold transition hover:bg-white', tinta)}><Plus className="size-3.5" /> Añadir línea</button>
+                    <button type="button" onClick={() => { setAnadirBuscando(''); setAnadiendo(anadiendo === tipo ? null : tipo) }} className={clsx('inline-flex items-center gap-1 rounded-lg bg-white/70 px-2.5 py-1 text-xs font-bold transition hover:bg-white', tinta)}><Plus className="size-3.5" /> Añadir línea</button>
                     <div className={clsx('cifras text-sm font-bold', tinta)}>{eur(suma)}</div>
                   </div>
                 </div>
-                {anadiendo === tipo && <AnadirLinea tipo={tipo} ocupado={anadir.isPending || aplicarTipo.isPending} alCerrar={() => setAnadiendo(null)} alAnadir={(c) => anadir.mutate(c)} alCompuesto={(tid, cantidad) => aplicarTipo.mutate({ trabajoId: tid, cantidad })} />}
+                {anadiendo === tipo && <div id={'anadir-' + tipo} className="scroll-mt-28" />}
+                {anadiendo === tipo && <AnadirLinea key={anadirBuscando} tipo={tipo} inicial={anadirBuscando} ocupado={anadir.isPending || aplicarTipo.isPending} alCerrar={() => setAnadiendo(null)} alAnadir={(c) => anadir.mutate(c)} alCompuesto={(tid, cantidad) => aplicarTipo.mutate({ trabajoId: tid, cantidad })} />}
                 {lineas.length === 0 && anadiendo !== tipo && <p className="rounded-xl border border-dashed border-gris-200 px-4 py-3 text-sm text-gris-400">Todavía no hay líneas aquí. Pulsa «Añadir línea» para incluir {tipo === 'PRODUCTO' ? 'material' : 'un servicio'}.</p>}
                 <div className="flex flex-col gap-3">
                   <AnimatePresence initial={false}>
-                    {lineas.map((l) => <FilaLinea key={l.id} l={l} req={interp?.requerimientos.find((r) => r.id === l.requerimiento_id)} esAdmin={usuario?.rol === 'admin'} guardando={linea.isPending && linea.variables?.lineaId === l.id} alCambiar={(cambios) => linea.mutate({ lineaId: l.id, cambios })} alFijar={() => fijar.mutate(l.id)}
+                    {lineas.map((l) => <FilaLinea key={l.id} l={l} req={interp?.requerimientos.find((r) => r.id === l.requerimiento_id)} esAdmin={usuario?.rol === 'admin'} guardando={linea.isPending && linea.variables?.lineaId === l.id} secciones={nombresSeccion} alCambiar={(cambios) => linea.mutate({ lineaId: l.id, cambios })} alFijar={() => fijar.mutate(l.id)}
                       seleccion={seleccion && (l.estado === 'ACEPTADO' || l.estado === 'REVISION') ? { marcada: seleccion.includes(l.id), alMarcar: () => setSeleccion((s) => (s ?? []).includes(l.id) ? (s ?? []).filter((x) => x !== l.id) : [...(s ?? []), l.id]) } : undefined} />)}
                   </AnimatePresence>
                 </div>
               </section>
             )
           })}
+          </>)}
 
           {seleccion && (
             <div className="sticky bottom-4 z-30 mt-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-azul-200 bg-white px-4 py-3 shadow-[0_10px_40px_-12px_rgb(0_0_0/0.35)]">
@@ -334,6 +443,7 @@ export function PresupuestoPagina() {
               alHecho={(r) => { alResponder(r); setUnificando(false); setSeleccion(null); toast.success('Partidas unificadas') }} />
           )}
 
+          {!seleccion && <BotonSubir />}
           <Pagos p={p} alGuardar={alResponder} />
           <NotasPresupuesto p={p} alCambiar={alResponder} />
 
@@ -706,6 +816,7 @@ export function ListaCompuestos({ ocupado, alElegir, autoFoco }: { ocupado: bool
   return (
     <div>
       <input className={entradaClase + ' !py-2'} placeholder="Buscar compuesto… (ej.: split, cuadro, punto de luz)" value={filtro} onChange={(e) => setFiltro(e.target.value)} autoFocus={autoFoco} aria-label="Buscar compuesto" />
+      <p className="mt-1.5 text-xs text-gris-500">Un compuesto mete <strong>todo lo que lleva</strong>, materiales y servicios. Si alguna de esas cosas ya estaba suelta en el presupuesto, <strong>se tacha sola</strong> para no cobrarla dos veces (se puede recuperar).</p>
       <div className="mt-2">
         {q.isLoading && <Cargando />}
         {q.error && <Aviso>{(q.error as Error).message}</Aviso>}
@@ -732,8 +843,11 @@ function FilaCompuesto({ t, ocupado, alElegir }: { t: TrabajoTipo; ocupado: bool
           {t.descripcion && <p className="mt-0.5 line-clamp-2 text-xs text-gris-500">{t.descripcion}</p>}
           <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gris-400">
             <span className={clsx('rounded-full px-2 py-0.5 font-semibold', t.mostrar === 'UNIFICADO' ? 'bg-verde/10 text-verde' : 'bg-azul-50 text-azul-700')}>{t.mostrar === 'UNIFICADO' ? 'El cliente ve una sola partida' : 'El cliente ve el desglose'}</span>
-            <button type="button" className="font-semibold text-azul-600 hover:underline" onClick={() => setVer((v) => !v)}>{t.lineas.length} componentes{ver ? ' ▲' : ' ▼'}</button>
+            <button type="button" className="font-semibold text-azul-600 hover:underline" onClick={() => setVer((v) => !v)}>
+              {[[t.lineas.filter((l) => l.tipo === 'PRODUCTO').length, 'material', 'materiales'], [t.lineas.filter((l) => l.tipo === 'SERVICIO').length, 'servicio', 'servicios']].filter(([n]) => (n as number) > 0).map(([n, uno, varios]) => `${n} ${n === 1 ? uno : varios}`).join(' + ')}{ver ? ' ▲' : ' ▼'}
+            </button>
             {t.lineas.some((l) => !l.disponible) && <span className="text-amarillo-600">· alguno ya no está en el catálogo</span>}
+            {t.mezcla_marcas && <span className="font-semibold text-amarillo-600" title={(t.marcas ?? []).map((m) => `${m.marca ?? 'sin marca'} ×${m.n}`).join(', ')}>· ⚠ mezcla marcas</span>}
           </div>
         </div>
         <div className="cifras shrink-0 text-right"><div className="font-display font-extrabold">{eur(t.importe)}</div><div className="text-[11px] text-gris-400">1 ud, sin IVA</div></div>
@@ -748,6 +862,7 @@ function FilaCompuesto({ t, ocupado, alElegir }: { t: TrabajoTipo; ocupado: bool
             <li key={l.id} className="flex items-center gap-2 px-3 py-1.5">
               {l.tipo === 'PRODUCTO' ? <Package className="size-3.5 shrink-0 text-azul-500" /> : <Wrench className="size-3.5 shrink-0 text-amarillo-600" />}
               <span className="min-w-0 flex-1">{l.concepto}</span>
+              {l.tipo === 'PRODUCTO' && <span className={clsx('shrink-0', l.rompe_marca ? 'font-semibold text-amarillo-600' : 'text-gris-400')}>{l.marca ?? 'sin marca'}</span>}
               <span className="cifras shrink-0 text-gris-600">{String(l.cantidad).replace('.', ',')} {l.unidad}{!l.proporcional && <span className="ml-1 text-gris-400">(fijo)</span>}</span>
             </li>
           ))}
@@ -831,7 +946,7 @@ function PartidasRepetidas({ grupos, presupuestoId }: { grupos: Grupo[]; presupu
 }
 
 /** Añadir una línea al presupuesto: del catálogo (con Novelec para el material) o libre, para lo que no está en ningún catálogo. */
-export function AnadirLinea({ tipo, ocupado, alAnadir, alCerrar, alCompuesto }: { tipo: 'PRODUCTO' | 'SERVICIO'; ocupado: boolean; alAnadir: (cuerpo: Record<string, unknown>) => void; alCerrar: () => void; alCompuesto?: (id: number, cantidad: number) => void }) {
+export function AnadirLinea({ tipo, ocupado, alAnadir, alCerrar, alCompuesto, inicial = '' }: { tipo: 'PRODUCTO' | 'SERVICIO'; inicial?: string; ocupado: boolean; alAnadir: (cuerpo: Record<string, unknown>) => void; alCerrar: () => void; alCompuesto?: (id: number, cantidad: number) => void }) {
   const [modo, setModo] = useState<'catalogo' | 'libre' | 'compuesto'>('catalogo')
   const [f, setF] = useState({ concepto: '', cantidad: '1', unidad: tipo === 'PRODUCTO' ? 'ud' : 'servicio', precio: '', descripcion: '' })
   const numero = (s: string) => Number(s.replace(',', '.'))
@@ -857,7 +972,7 @@ export function AnadirLinea({ tipo, ocupado, alAnadir, alCerrar, alCompuesto }: 
         <div className="mt-3"><ListaCompuestos ocupado={ocupado} alElegir={alCompuesto} /></div>
       ) : modo === 'catalogo' ? (
         <div className="-mx-3 -mb-3 sm:[&>div]:ml-0">
-          <BuscadorElemento tipo={tipo} inicial="" alCerrar={alCerrar} alElegir={(c) => alAnadir({ fuente: c.fuente, id: c.id, cantidad: 1 })} />
+          <BuscadorElemento tipo={tipo} inicial={inicial} alCerrar={alCerrar} alElegir={(c) => alAnadir({ fuente: c.fuente, id: c.id, cantidad: 1 })} />
           <p className="px-4 pb-3 text-xs text-gris-400">Se añade con cantidad 1; después puedes cambiarla en «Editar».</p>
         </div>
       ) : (
@@ -877,28 +992,46 @@ export function AnadirLinea({ tipo, ocupado, alAnadir, alCerrar, alCompuesto }: 
 /** Busca en el catálogo (y, para material, también en Novelec) para cambiar lo que eligió la IA por otra cosa. */
 export function BuscadorElemento({ tipo, inicial, alElegir, alCerrar, alCrear, autoBuscar = true, sinCerrar = false }: { tipo: 'PRODUCTO' | 'SERVICIO'; inicial: string; alElegir: (c: Candidato) => void; alCerrar: () => void; alCrear?: () => void; autoBuscar?: boolean; sinCerrar?: boolean }) {
   const [texto, setTexto] = useState(inicial)
-  const [buscado, setBuscado] = useState(autoBuscar ? inicial : '')   // al abrir busca lo parecido a lo pedido (o espera a que se pulse «Buscar»)
+  // En el catálogo guardado se busca MIENTRAS se escribe (al parar un momento); en la web de los proveedores, al pulsar «Buscar en la web» (es más lento)
+  const [vivo, setVivo] = useState(autoBuscar ? inicial.trim() : '')
+  useEffect(() => { const t = setTimeout(() => setVivo(texto.trim()), 350); return () => clearTimeout(t) }, [texto])
+  const [buscado, setBuscado] = useState(autoBuscar ? inicial : '')   // lo que se ha buscado en la web
   const [novelec, setNovelec] = useState(true)
   const [prov, setProv] = useState('')   // vacío = de todos los proveedores
   const [anadiendo, setAnadiendo] = useState(false)
   const esProducto = tipo === 'PRODUCTO'
   const provs = useQuery({ queryKey: ['proveedores'], enabled: esProducto, staleTime: 300_000, queryFn: () => api<{ proveedores: Proveedor[] }>('proveedores') })
   const nombresProv = (provs.data?.proveedores ?? []).filter((x) => x.utiles > 0).map((x) => x.proveedor)
-  const q = useQuery({
-    queryKey: ['catalogo', tipo, buscado, novelec, prov],
-    enabled: buscado.length >= 2,
-    queryFn: () => api<{ resultados: Candidato[] }>(`${esProducto ? 'productos' : 'servicios'}?q=${encodeURIComponent(buscado)}${esProducto && novelec ? '&novelec=1' : ''}${esProducto && prov ? '&proveedor=' + encodeURIComponent(prov) : ''}`),
+  const qLocal = useQuery({
+    queryKey: ['catalogo', tipo, vivo, prov, 'local'],
+    enabled: vivo.length >= 2,
+    queryFn: () => api<{ resultados: Candidato[] }>(`${esProducto ? 'productos' : 'servicios'}?q=${encodeURIComponent(vivo)}${esProducto && prov ? '&proveedor=' + encodeURIComponent(prov) : ''}`),
+    staleTime: 60_000,
+    placeholderData: (antes) => antes,   // mientras llega lo nuevo, se sigue viendo lo anterior (no parpadea)
+  })
+  const qWeb = useQuery({
+    queryKey: ['catalogo', tipo, buscado, prov, 'web'],
+    enabled: esProducto && novelec && buscado.length >= 2,
+    queryFn: () => api<{ resultados: Candidato[] }>(`productos?q=${encodeURIComponent(buscado)}&novelec=1${prov ? '&proveedor=' + encodeURIComponent(prov) : ''}`),
     staleTime: 60_000,
   })
+  // Lo de la web (si se buscó lo mismo que hay escrito) va delante; después, el catálogo guardado. Sin repetir.
+  const deWeb = buscado.trim() === vivo ? (qWeb.data?.resultados ?? []).filter((c) => c.origen === 'web') : []
+  const vistos = new Set(deWeb.map((c) => c.fuente + c.id))
+  const q = {
+    isFetching: qLocal.isFetching || qWeb.isFetching,
+    error: qLocal.error ?? qWeb.error,
+    data: qLocal.data || deWeb.length ? { resultados: [...deWeb, ...(qLocal.data?.resultados ?? []).filter((c) => !vistos.has(c.fuente + c.id))] } : undefined,
+  }
 
   return (
     <div className="mt-3 rounded-xl border border-azul-100 bg-azul-50/40 p-3 sm:ml-12">
-      <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); setBuscado(texto.trim()) }}>
+      <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); setVivo(texto.trim()); setBuscado(texto.trim()) }}>
         <div className="relative flex-1">
           <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-gris-400" />
           <input autoFocus={autoBuscar} className={entradaClase + ' !py-2 pl-9'} value={texto} onChange={(e) => setTexto(e.target.value)} placeholder={esProducto ? 'Ej.: cable 6 mm H07V-K' : 'Ej.: tendido de línea'} aria-label="Qué buscar" />
         </div>
-        <Boton type="submit" className="!px-4 !py-2 text-sm" disabled={texto.trim().length < 2} cargando={q.isFetching}>Buscar</Boton>
+        {esProducto && novelec && <Boton type="submit" variante="secundario" className="!px-4 !py-2 text-sm" disabled={texto.trim().length < 2} cargando={qWeb.isFetching} title="Busca también en la web de Novelec y Solar Fácil (tarda unos segundos)">Buscar en la web</Boton>}
         {!sinCerrar && <Boton type="button" variante="suave" className="!px-3 !py-2" onClick={alCerrar} aria-label="Cerrar"><X className="size-4" /></Boton>}
       </form>
       {esProducto && nombresProv.length > 1 && (
@@ -911,14 +1044,14 @@ export function BuscadorElemento({ tipo, inicial, alElegir, alCerrar, alCrear, a
         </div>
       )}
       {esProducto && (
-        <label className="mt-2 flex items-center gap-2 text-xs text-gris-600"><input type="checkbox" checked={novelec} onChange={(e) => setNovelec(e.target.checked)} /> Buscar primero en la web de Novelec y de Solar Fácil (precios de profesional) y después en el catálogo guardado</label>
+        <label className="mt-2 flex items-center gap-2 text-xs text-gris-600"><input type="checkbox" checked={novelec} onChange={(e) => setNovelec(e.target.checked)} /> Mientras escribes se busca en el catálogo guardado. Con «Buscar en la web» (o Enter) se mira también la web de Novelec y Solar Fácil, con el precio de profesional de hoy</label>
       )}
-      {q.isFetching && <Cargando texto={esProducto && novelec ? 'Buscando en la web de los proveedores y en el catálogo…' : 'Buscando…'} />}
+      {qWeb.isFetching ? <Cargando texto="Buscando en la web de los proveedores…" /> : qLocal.isFetching && !qLocal.data && <Cargando texto="Buscando…" />}
       {q.error && <div className="mt-2"><Aviso>{(q.error as Error).message}</Aviso></div>}
       {q.data && q.data.resultados.length === 0 && !q.isFetching && <p className="p-3 text-sm text-gris-500">No hay resultados{prov ? ` de ${prov}` : ''}. Prueba con menos palabras{esProducto ? ' o añade el producto tú con el botón de abajo' : ''}.</p>}
       <div className="mt-2 max-h-80 overflow-y-auto rounded-lg bg-white">
-        {([['web', 'De la web de Novelec (precio de hoy)'], ['catalogo', 'Del catálogo guardado']] as const).map(([origen, titulo]) => {
-          const lista = (q.data?.resultados ?? []).filter((c) => (c.origen ?? 'catalogo') === origen)
+        {([['web', 'De la web de los proveedores (precio de hoy)'], ['catalogo', 'Del catálogo guardado'], ['parecido', 'Parecidos: no tienen todas las palabras']] as const).map(([origen, titulo]) => {
+          const lista = (q.data?.resultados ?? []).filter((c) => (c.origen === 'web' ? 'web' : c.parecido ? 'parecido' : 'catalogo') === origen)
           if (lista.length === 0) return null
           return (
             <div key={origen}>
@@ -931,6 +1064,7 @@ export function BuscadorElemento({ tipo, inicial, alElegir, alCerrar, alCrear, a
                       <div className="text-sm font-medium leading-snug">{c.nombre}</div>
                       <div className="text-xs text-gris-400">{[c.proveedor ?? 'Base maestra', c.codigo].filter(Boolean).join(' · ')}</div>
                       {esProducto && <MarcaProducto c={c} />}
+                      {c.stock !== null && c.stock !== undefined && <div className={clsx('mt-0.5 text-xs font-semibold', c.stock > 0 ? 'text-verde' : 'text-rojo')}>En nuestro almacén: {String(c.stock).replace('.', ',')}</div>}
                       {esProducto && c.descripcion && <p className="mt-0.5 line-clamp-2 text-xs text-gris-500">{c.descripcion}</p>}
                       {esProducto && c.origen !== 'web' && <PrecioDelDia c={c} />}
                     </div>
@@ -958,6 +1092,115 @@ export function BuscadorElemento({ tipo, inicial, alElegir, alCerrar, alCrear, a
 }
 
 /** Arriba del presupuesto: cuántas líneas faltan por revisar y un botón para ir a la siguiente. Cuando no queda ninguna: «Todo revisado». */
+const TIPO_AVISO: Record<AvisoRevision['tipo'], string> = { falta: 'Falta', cantidad: 'Cantidad', compatibilidad: 'No casa', marca: 'Marca', sobra: 'Sobra', otro: 'Ojo' }
+
+/** La segunda revisión: lo que la IA ha visto al leer el presupuesto completo (falta un IGA, enchufes de terraza no estancos…). Cada aviso se resuelve o se marca «No aplica». */
+/** Al bajar por un presupuesto largo: un botón flotante para volver a la segunda revisión (o arriba del todo) sin tener que subir con la rueda. */
+function BotonSubir() {
+  const [ver, setVer] = useState(false)
+  useEffect(() => {
+    const mirar = () => setVer(window.scrollY > 600)
+    mirar()
+    window.addEventListener('scroll', mirar, { passive: true })
+    return () => window.removeEventListener('scroll', mirar)
+  }, [])
+  const hayRevision = ver && !!document.getElementById('segunda-revision')
+  return (
+    <AnimatePresence>
+      {ver && (
+        <motion.button type="button" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 12 }}
+          onClick={() => { const el = document.getElementById('segunda-revision'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); else window.scrollTo({ top: 0, behavior: 'smooth' }) }}
+          className="fixed bottom-24 right-4 z-30 inline-flex items-center gap-1.5 rounded-full bg-azul-500 px-4 py-2.5 text-sm font-semibold text-white shadow-[0_10px_30px_-8px_rgb(59_106_185/0.9)] transition hover:bg-azul-600 lg:bottom-6 lg:right-6"
+          title={hayRevision ? 'Volver a la segunda revisión' : 'Volver arriba'}>
+          <ArrowUp className="size-4" /> {hayRevision ? 'Subir a la revisión' : 'Subir'}
+        </motion.button>
+      )}
+    </AnimatePresence>
+  )
+}
+
+function SegundaRevision({ revision, lineas, trabajando, ocupado, alRevisar, alMarcar, alAnadir, alVerLinea }: {
+  revision: { fecha: string; avisos: AvisoRevision[] } | null; lineas: Linea[]; trabajando: boolean; ocupado: boolean
+  alRevisar: () => void; alMarcar: (id: string, estado: AvisoRevision['estado']) => void; alAnadir: (a: AvisoRevision) => void; alVerLinea: (lineaId: number) => void
+}) {
+  const [verCerrados, setVerCerrados] = useState(false)
+  if (lineas.length === 0) return null
+  const pendientes = (revision?.avisos ?? []).filter((a) => a.estado === 'pendiente')
+  const cerrados = (revision?.avisos ?? []).filter((a) => a.estado !== 'pendiente')
+  const existe = (lid: number) => lineas.some((l) => l.id === lid)
+  const boton = (
+    <button type="button" disabled={trabajando} onClick={alRevisar} className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-azul-600 transition hover:bg-white disabled:opacity-60">
+      {trabajando ? <><Loader2 className="size-3.5 animate-spin" /> Revisando… (puede tardar un minuto)</> : <><RefreshCw className="size-3.5" /> {revision ? 'Revisar de nuevo' : 'Revisar ahora'}</>}
+    </button>
+  )
+  if (!revision || pendientes.length === 0) {
+    return (
+      <div id="segunda-revision" className={clsx('mt-3 flex scroll-mt-40 flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border px-4 py-2.5 text-sm', revision ? 'border-verde/30 bg-verde-50 text-verde' : 'border-gris-200 bg-white text-gris-600')}>
+        <ShieldCheck className="size-4 shrink-0" />
+        <span className="min-w-0 flex-1 font-semibold">{revision ? 'Segunda revisión: no ha encontrado nada que falte o sobre.' : 'Segunda revisión: todavía no se ha hecho en este presupuesto.'}
+          {cerrados.length > 0 && <button type="button" onClick={() => setVerCerrados(!verCerrados)} className="ml-2 text-xs font-semibold text-gris-500 hover:underline">{verCerrados ? 'Ocultar' : `Ver ${cerrados.length} ya mirado${cerrados.length === 1 ? '' : 's'}`}</button>}
+        </span>
+        {boton}
+        {verCerrados && <ListaAvisos avisos={cerrados} ocupado={ocupado} existe={existe} alMarcar={alMarcar} alAnadir={alAnadir} alVerLinea={alVerLinea} />}
+      </div>
+    )
+  }
+  return (
+    <div id="segunda-revision" className="mt-3 scroll-mt-40 rounded-xl border border-amarillo-300 bg-amarillo-100/50 px-4 py-3 text-sm">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <ShieldCheck className="size-4 shrink-0 text-amarillo-600" />
+        <span className="min-w-0 flex-1 font-semibold text-tinta">Segunda revisión: {pendientes.length === 1 ? '1 cosa que mirar' : `${pendientes.length} cosas que mirar`}</span>
+        {boton}
+      </div>
+      <p className="mt-1 text-xs text-gris-500">La IA ha leído el presupuesto entero, como un compañero veterano. No cambia nada sola: decide tú. Marca «No aplica» si no tiene razón y no volverá a salir.</p>
+      <ListaAvisos avisos={pendientes} ocupado={ocupado} existe={existe} alMarcar={alMarcar} alAnadir={alAnadir} alVerLinea={alVerLinea} />
+      {cerrados.length > 0 && (
+        <>
+          <button type="button" onClick={() => setVerCerrados(!verCerrados)} className="mt-2 text-xs font-semibold text-gris-500 hover:underline">{verCerrados ? 'Ocultar los ya mirados' : `Ver ${cerrados.length} ya mirado${cerrados.length === 1 ? '' : 's'}`}</button>
+          {verCerrados && <ListaAvisos avisos={cerrados} ocupado={ocupado} existe={existe} alMarcar={alMarcar} alAnadir={alAnadir} alVerLinea={alVerLinea} />}
+        </>
+      )}
+    </div>
+  )
+}
+
+function ListaAvisos({ avisos, ocupado, existe, alMarcar, alAnadir, alVerLinea }: { avisos: AvisoRevision[]; ocupado: boolean; existe: (lid: number) => boolean; alMarcar: (id: string, estado: AvisoRevision['estado']) => void; alAnadir: (a: AvisoRevision) => void; alVerLinea: (lineaId: number) => void }) {
+  return (
+    <ul className="mt-2 flex w-full flex-col gap-2">
+      {avisos.map((a) => {
+        const abierto = a.estado === 'pendiente'
+        const lineasVivas = a.lineas.filter(existe)
+        return (
+          <li key={a.id} className={clsx('rounded-lg border bg-white px-3 py-2.5', abierto ? 'border-amarillo-300' : 'border-gris-200 opacity-70')}>
+            <div className="flex flex-wrap items-start gap-2">
+              <span className={clsx('shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold', a.importancia === 'alta' ? 'bg-rojo/10 text-rojo' : a.importancia === 'media' ? 'bg-amarillo-100 text-amarillo-600' : 'bg-gris-100 text-gris-500')}>
+                {TIPO_AVISO[a.tipo]}{a.importancia === 'alta' ? ' · importante' : ''}
+              </span>
+              <span className={clsx('min-w-0 flex-1 text-tinta [overflow-wrap:anywhere]', !abierto && 'line-through decoration-gris-300')}>{a.mensaje}</span>
+            </div>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {abierto && a.buscar && (a.tipo === 'falta' || a.tipo === 'compatibilidad' || a.tipo === 'otro' || a.tipo === 'marca') && (
+                <Boton variante="secundario" className="!px-2.5 !py-1 text-xs" icono={<Search className="size-3.5" />} onClick={() => alAnadir(a)} title={'Busca «' + a.buscar + '» para añadirlo'}>{a.tipo === 'falta' ? 'Añadir lo que falta' : 'Buscar otro'}</Boton>
+              )}
+              {lineasVivas.map((lid, i) => (
+                <Boton key={lid} variante="suave" className="!px-2.5 !py-1 text-xs" onClick={() => alVerLinea(lid)}>{lineasVivas.length > 1 ? `Ver línea ${i + 1}` : 'Ver la línea'}</Boton>
+              ))}
+              {abierto ? (
+                <>
+                  <Boton variante="suave" className="!px-2.5 !py-1 text-xs" icono={<Check className="size-3.5" />} disabled={ocupado} onClick={() => alMarcar(a.id, 'resuelto')}>Hecho</Boton>
+                  <Boton variante="suave" className="!px-2.5 !py-1 text-xs" icono={<X className="size-3.5" />} disabled={ocupado} onClick={() => alMarcar(a.id, 'descartado')}>No aplica</Boton>
+                </>
+              ) : (
+                <Boton variante="suave" className="!px-2.5 !py-1 text-xs" icono={<Undo2 className="size-3.5" />} disabled={ocupado} onClick={() => alMarcar(a.id, 'pendiente')}>{a.estado === 'resuelto' ? 'Hecho · deshacer' : 'No aplica · deshacer'}</Boton>
+              )}
+            </div>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
 function PorRevisar({ lineas }: { lineas: Linea[] }) {
   const faltan = lineas.filter((l) => l.estado === 'REVISION')
   if (faltan.length === 0) {
@@ -1053,6 +1296,7 @@ function EquivalenteEn({ productoId, proveedorActual, concepto, alElegir, alCerr
         <div className="text-sm font-medium leading-snug">{c.nombre}</div>
         <div className="text-xs text-gris-400">{[c.proveedor, c.codigo].filter(Boolean).join(' · ')}</div>
         <MarcaProducto c={c} />
+        {c.stock !== null && c.stock !== undefined && <div className={clsx('mt-0.5 text-xs font-semibold', c.stock > 0 ? 'text-verde' : 'text-rojo')}>En nuestro almacén: {String(c.stock).replace('.', ',')}</div>}
         {c.fuente === 'producto' && c.descripcion && <p className="mt-0.5 text-xs text-gris-500 [overflow-wrap:anywhere]">{c.descripcion}</p>}
         <PrecioDelDia c={c} />
       </div>
@@ -1127,6 +1371,56 @@ function MarcaProducto({ c }: { c: Candidato }) {
           <Boton type="submit" className="!px-3 !py-1.5 text-xs" cargando={guardar.isPending}>Guardar</Boton>
         </form>
       )}
+    </div>
+  )
+}
+
+/**
+ * «Falta saber»: cada pregunta con sus respuestas rápidas (un clic) y un campo para escribir otra. Se contestan las que se quiera y se aplican todas
+ * juntas (una sola vuelta de la IA). Las preguntas de confirmar (aire acondicionado…) siguen con sus botones de siempre.
+ */
+function FaltaSaber({ datos, ocupado, confirmando, alConfirmar, alCorregir, alResponder }: {
+  datos: DatoFaltante[]; ocupado: boolean; confirmando: string | null; alConfirmar: (clave: string) => void; alCorregir: (texto: string) => void; alResponder: (texto: string) => void
+}) {
+  const [resp, setResp] = useState<Record<number, string>>({})
+  const poner = (i: number, v: string) => setResp((r) => ({ ...r, [i]: v }))
+  const contestadas = datos.map((d, i) => [d, (resp[i] ?? '').trim()] as const).filter(([, v]) => v !== '')
+  const aplicar = () => alResponder('Respuestas a lo que faltaba saber: ' + contestadas.map(([d, v]) => `${d.pregunta} → ${v}`).join(' | '))
+  return (
+    <div className="mt-5 rounded-xl bg-amarillo-100/70 p-4">
+      <div className="mb-2 flex items-center gap-2 text-sm font-bold text-amarillo-600"><HelpCircle className="size-4" /> Falta saber</div>
+      <ul className="space-y-4 text-sm text-tinta">{datos.map((d, i) => (
+        <li key={i}>
+          <div className="flex gap-2"><span className="text-amarillo-600">•</span><span className="font-medium">{d.pregunta}</span></div>
+          {d.confirmar ? (
+            <div className="mt-2 flex flex-wrap gap-2 pl-4">
+              <Boton variante="secundario" className="!px-3 !py-1.5 text-xs" icono={<Check className="size-3.5" />} cargando={confirmando === d.confirmar} onClick={() => alConfirmar(d.confirmar as string)}>{d.confirmar_texto ?? 'Sí, es correcto así'}</Boton>
+              {d.corregir && <Boton variante="suave" className="!px-3 !py-1.5 text-xs" icono={<Pencil className="size-3.5" />}
+                onClick={() => alCorregir(d.corregir as string)}>{d.campo === 'variantes_juntas' ? 'Sí, separarlos' : d.campo === 'solo_material' ? 'Sí, añadir la instalación' : 'Corregirlo: ' + d.corregir.charAt(0).toLowerCase() + d.corregir.slice(1)}</Boton>}
+            </div>
+          ) : (
+            <div className="mt-2 flex flex-wrap items-center gap-2 pl-4">
+              {(d.opciones ?? []).map((o) => (
+                <button key={o} type="button" onClick={() => poner(i, resp[i] === o ? '' : o)} aria-pressed={resp[i] === o}
+                  className={clsx('rounded-full border px-3 py-1 text-xs font-semibold transition', resp[i] === o ? 'border-azul-500 bg-azul-500 text-white' : 'border-gris-200 bg-white text-gris-700 hover:border-azul-200')}>{o}</button>
+              ))}
+              <input className={entradaClase + ' !w-56 !py-1.5 text-xs'} value={(d.opciones ?? []).includes(resp[i] ?? '') ? '' : (resp[i] ?? '')} onChange={(e) => poner(i, e.target.value)}
+                placeholder={(d.opciones ?? []).length ? 'u otra respuesta…' : 'Escribe la respuesta…'} aria-label={'Respuesta: ' + d.pregunta} />
+            </div>
+          )}
+        </li>
+      ))}</ul>
+      {datos.some((d) => !d.confirmar) && (
+        <div className="mt-4 flex flex-wrap items-center gap-3">
+          <Boton className="!px-4 !py-2 text-sm" icono={<Check className="size-4" />} cargando={ocupado} disabled={contestadas.length === 0} onClick={aplicar}>
+            {contestadas.length > 1 ? `Aplicar las ${contestadas.length} respuestas` : 'Aplicar respuesta'}
+          </Boton>
+          {ocupado
+            ? <span className="flex items-center gap-2 text-xs font-semibold text-azul-700" role="status"><span className="size-3.5 animate-spin rounded-full border-2 border-azul-200 border-t-azul-600" aria-hidden /> Aplicando tus respuestas y volviendo a interpretar… (unos segundos)</span>
+            : <span className="text-xs text-gris-600">Contesta las que sepas: las demás se pueden dejar y completarlas después en las líneas.</span>}
+        </div>
+      )}
+      {datos.some((d) => d.confirmar) && <p className="mt-3 text-xs font-semibold text-amarillo-600">Para continuar hay que confirmar o corregir lo marcado arriba.</p>}
     </div>
   )
 }
@@ -1357,7 +1651,186 @@ function OtrasOpciones({ l, alElegir }: { l: Linea; alElegir: (a: Alternativa) =
   )
 }
 
-function FilaLinea({ l, req, esAdmin, alCambiar, alFijar, guardando, seleccion }: { l: Linea; req?: Requerimiento; esAdmin: boolean; alCambiar: (c: Record<string, unknown>) => void; alFijar?: () => void; guardando: boolean; seleccion?: { marcada: boolean; alMarcar: () => void } }) {
+/** Dónde investigar un material: su ficha en el proveedor (si se conoce), el buscador del proveedor y Google. */
+function enlacesInvestigar(l: Linea): { texto: string; url: string }[] {
+  if (l.tipo !== 'PRODUCTO') return []
+  const out: { texto: string; url: string }[] = []
+  const prov = (l.fuente ?? '').toUpperCase()
+  if (l.ficha) out.push({ texto: 'Ficha', url: l.ficha })
+  else if (prov === 'NOVELEC' && l.codigo) out.push({ texto: 'Novelec', url: 'https://www.gruponovelec.com/search?text=' + encodeURIComponent(l.codigo) })
+  if (prov.startsWith('SOLAR')) out.push({ texto: 'Solar Fácil', url: 'https://solarfacilpro.es/?post_type=product&s=' + encodeURIComponent(l.concepto.slice(0, 60)) })
+  out.push({ texto: 'Google', url: 'https://www.google.com/search?q=' + encodeURIComponent([l.marca, l.concepto, l.codigo].filter(Boolean).join(' ')) })
+  return out
+}
+
+/** Las líneas en una tabla para comprobarlas una a una: lo pedido al lado de lo elegido, enlaces para investigar y una casilla que la pinta de verde. */
+function TablaVerificacion({ lineas, reqs, guardandoId, alVerificar, alAbrir }: { lineas: Linea[]; reqs: Requerimiento[]; guardandoId: number | null; alVerificar: (l: Linea, v: boolean) => void; alAbrir: (l: Linea) => void }) {
+  const [soloPendientes, setSoloPendientes] = useState(false)
+  const vivas = lineas.filter((l) => l.estado !== 'DESCARTADO')
+  const orden = [...vivas.filter((l) => l.tipo === 'PRODUCTO'), ...vivas.filter((l) => l.tipo === 'SERVICIO')]
+  const hechas = vivas.filter((l) => l.verificada).length
+  const mostrar = soloPendientes ? orden.filter((l) => !l.verificada) : orden
+  const pct = vivas.length ? Math.round((hechas / vivas.length) * 100) : 0
+  const haySecciones = vivas.some((l) => l.seccion)
+  const bloques = haySecciones
+    ? bloquesPorSeccion(vivas).map((b) => ({ clave: b.nombre ?? '—', titulo: b.nombre ?? 'Sin sección' as string | null, suma: b.suma, lineas: soloPendientes ? b.lineas.filter((l) => !l.verificada) : b.lineas }))
+    : [{ clave: 'todas', titulo: null as string | null, suma: 0, lineas: mostrar }]
+  return (
+    <section className="mb-6">
+      <div className="mb-3 flex flex-wrap items-center gap-3 rounded-xl bg-verde/10 px-4 py-2.5">
+        <div className="flex items-center gap-2 font-display font-bold text-verde"><ClipboardCheck className="size-[18px]" /> Verificación</div>
+        <div className="flex min-w-[10rem] flex-1 items-center gap-2 text-sm">
+          <div className="h-2 flex-1 overflow-hidden rounded-full bg-white"><div className="h-full rounded-full bg-verde transition-all" style={{ width: pct + '%' }} /></div>
+          <span className="cifras shrink-0 font-semibold text-verde">{hechas} de {vivas.length}</span>
+        </div>
+        <label className="flex items-center gap-1.5 text-xs font-semibold text-gris-600"><input type="checkbox" className="size-4 accent-verde" checked={soloPendientes} onChange={(e) => setSoloPendientes(e.target.checked)} /> Solo las que faltan</label>
+      </div>
+      <p className="mb-3 text-xs text-gris-500">Compara lo que pidió el cliente con lo elegido, investígalo con los enlaces y marca la casilla cuando esté bien: la línea se pone en verde y «Recalcular» ya no la cambia. Si no es el correcto, pulsa «Cambiar».</p>
+      {mostrar.length === 0 ? (
+        <p className="rounded-xl border border-dashed border-verde/40 px-4 py-6 text-center text-sm font-semibold text-verde">{vivas.length ? '¡Todas las líneas están comprobadas!' : 'Todavía no hay líneas.'}</p>
+      ) : (
+        <div className="overflow-x-auto rounded-2xl border border-gris-200/80 bg-white shadow-tarjeta">
+          <table className="w-full min-w-[56rem] text-left text-sm">
+            <thead className="bg-gris-50 text-xs uppercase tracking-wide text-gris-500">
+              <tr>
+                <th className="w-12 px-3 py-2.5 text-center">Bien</th>
+                <th className="px-3 py-2.5">Lo que se pidió</th>
+                <th className="px-3 py-2.5">Lo elegido</th>
+                <th className="px-3 py-2.5 text-right">Cantidad</th>
+                <th className="px-3 py-2.5 text-right">Precio u.</th>
+                <th className="px-3 py-2.5 text-right">Importe</th>
+                <th className="px-3 py-2.5">Investigar</th>
+                <th className="px-3 py-2.5" />
+              </tr>
+            </thead>
+            <tbody>
+              {bloques.map((b) => b.lineas.length === 0 ? null : (<Fragment key={b.clave}>
+                {b.titulo !== null && (
+                  <tr className="border-t border-gris-200 bg-azul-50/60">
+                    <td colSpan={5} className="px-3 py-2 font-display text-sm font-bold text-azul-700"><FolderOpen className="mr-1.5 inline size-4 align-[-3px]" />{b.titulo}</td>
+                    <td className="cifras whitespace-nowrap px-3 py-2 text-right text-sm font-bold text-azul-700">{eur(b.suma)}</td>
+                    <td colSpan={2} />
+                  </tr>
+                )}
+                {b.lineas.map((l) => {
+                const r = reqs.find((x) => x.id === l.requerimiento_id)
+                const sinPrecio = l.estado === 'SERVICIO_NO_ENCONTRADO' || l.estado === 'PRODUCTO_NO_ENCONTRADO'
+                return (
+                  <tr key={l.id} className={clsx('border-t border-gris-100 align-top transition', l.verificada ? 'bg-verde/10' : 'hover:bg-gris-50', guardandoId === l.id && 'animate-pulse')}>
+                    <td className="px-3 py-3 text-center">
+                      <input type="checkbox" className="size-5 cursor-pointer accent-verde disabled:cursor-not-allowed" checked={!!l.verificada} disabled={sinPrecio} onChange={(e) => alVerificar(l, e.target.checked)}
+                        aria-label={'Comprobada: ' + l.concepto} title={sinPrecio ? 'Primero ponle precio o elige un producto' : l.verificada ? 'Quitar la marca' : 'Marcar como comprobada'} />
+                    </td>
+                    <td className="max-w-[16rem] px-3 py-3 text-gris-600 [overflow-wrap:anywhere]">
+                      {r ? <>{r.concepto}{r.cantidad != null && <span className="cifras block text-xs text-gris-400">{cantidad(r.cantidad)} {r.unidad ?? ''}</span>}</> : <span className="text-xs italic text-gris-400">Añadida a mano</span>}
+                    </td>
+                    <td className="max-w-[22rem] px-3 py-3 [overflow-wrap:anywhere]">
+                      <div className="flex items-start gap-2">
+                        {l.tipo === 'PRODUCTO' ? <Package className="mt-0.5 size-4 shrink-0 text-azul-500" /> : <Wrench className="mt-0.5 size-4 shrink-0 text-amarillo-600" />}
+                        <div className="min-w-0">
+                          <div className={clsx('font-semibold leading-snug', l.verificada && 'text-verde')}>{l.concepto}</div>
+                          <div className="mt-0.5 text-xs text-gris-400">{[l.tipo === 'PRODUCTO' ? (l.marca ? 'Marca: ' + l.marca : 'Sin marca') : 'Servicio', l.codigo, l.fuente].filter(Boolean).join(' · ')}</div>
+                          {!l.verificada && l.estado !== 'ACEPTADO' && <div className="mt-1"><EstadoLineaChip estado={l.estado} /></div>}
+                        </div>
+                      </div>
+                    </td>
+                    <td className="cifras whitespace-nowrap px-3 py-3 text-right">{cantidad(l.cantidad)} {l.unidad}</td>
+                    <td className="cifras whitespace-nowrap px-3 py-3 text-right">{sinPrecio ? '—' : eur(l.precio_unitario)}</td>
+                    <td className="cifras whitespace-nowrap px-3 py-3 text-right font-semibold">{sinPrecio ? '—' : eur(l.importe)}</td>
+                    <td className="px-3 py-3">
+                      <div className="flex flex-wrap gap-1">
+                        {enlacesInvestigar(l).map((e) => (
+                          <a key={e.texto} href={e.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 rounded-lg border border-gris-200 px-2 py-1 text-xs font-semibold text-azul-600 transition hover:border-azul-200 hover:bg-azul-50">{e.texto} <ExternalLink className="size-3" /></a>
+                        ))}
+                        {l.tipo === 'SERVICIO' && <span className="text-xs text-gris-400">De tu base de servicios</span>}
+                      </div>
+                    </td>
+                    <td className="px-3 py-3 text-right">
+                      <button type="button" onClick={() => alAbrir(l)} className="whitespace-nowrap rounded-lg px-2 py-1 text-xs font-semibold text-gris-600 transition hover:bg-gris-100 hover:text-tinta">Cambiar</button>
+                    </td>
+                  </tr>
+                )
+              })}
+              </Fragment>))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  )
+}
+
+/** Las secciones (trabajos) que hay en el presupuesto, en el orden en que aparecen. */
+function seccionesDe(lineas: Linea[]): string[] {
+  const s: string[] = []
+  for (const l of lineas) if (l.seccion && !s.includes(l.seccion)) s.push(l.seccion)
+  return s
+}
+
+/** Las líneas agrupadas por sección: primero las que no tienen (para que se vean), después cada trabajo; dentro, material y luego mano de obra. */
+function bloquesPorSeccion(lineas: Linea[]): { nombre: string | null; lineas: Linea[]; suma: number }[] {
+  const nombres: (string | null)[] = lineas.some((l) => !l.seccion) ? [null] : []
+  nombres.push(...seccionesDe(lineas))
+  return nombres.map((nombre) => {
+    const ls = lineas.filter((l) => (l.seccion || null) === nombre)
+    const orden = [...ls.filter((l) => l.tipo === 'PRODUCTO'), ...ls.filter((l) => l.tipo === 'SERVICIO')]
+    return { nombre, lineas: orden, suma: orden.filter((l) => l.estado === 'ACEPTADO' || l.estado === 'REVISION').reduce((s, l) => s + l.importe, 0) }
+  })
+}
+
+/** Un trabajo del presupuesto («Cargador de coche»): título (se puede renombrar), subtotal y sus líneas. Se puede plegar. */
+function BloqueSeccion({ nombre, n, suma, ocupado, alRenombrar, children }: { nombre: string | null; n: number; suma: number; ocupado: boolean; alRenombrar: (a: string) => void; children: ReactNode }) {
+  const [abierto, setAbierto] = useState(true)
+  const [editando, setEditando] = useState<string | null>(null)
+  return (
+    <div>
+      <div className={clsx('mb-2 flex flex-wrap items-center gap-2 border-b-2 pb-1.5', nombre ? 'border-azul-200' : 'border-amarillo-300')}>
+        <button type="button" onClick={() => setAbierto(!abierto)} className="grid size-6 place-items-center rounded-md text-gris-500 hover:bg-gris-100" aria-label={abierto ? 'Plegar' : 'Desplegar'}><ChevronDown className={clsx('size-4 transition', !abierto && '-rotate-90')} /></button>
+        {editando !== null ? (
+          <form className="flex items-center gap-1" onSubmit={(e) => { e.preventDefault(); if (editando.trim() && editando.trim() !== nombre) alRenombrar(editando.trim()); setEditando(null) }}>
+            <input autoFocus maxLength={80} value={editando} onChange={(e) => setEditando(e.target.value)} className={entradaClase + ' !w-56 !py-1 text-sm'} aria-label="Nombre de la sección" />
+            <Boton className="!px-2.5 !py-1 text-xs" icono={<Check className="size-3.5" />} type="submit">Guardar</Boton>
+            <button type="button" onClick={() => setEditando(null)} className="grid size-7 place-items-center rounded-md text-gris-500 hover:bg-gris-100" aria-label="Cancelar"><X className="size-4" /></button>
+          </form>
+        ) : (
+          <>
+            <h3 className={clsx('font-display font-bold', nombre ? 'text-tinta' : 'text-amarillo-600')}>{nombre ?? 'Sin sección'}</h3>
+            <span className="text-xs font-semibold text-gris-400">· {n} {n === 1 ? 'línea' : 'líneas'}</span>
+            {nombre && <button type="button" disabled={ocupado} onClick={() => setEditando(nombre)} className="grid size-7 place-items-center rounded-md text-gris-400 hover:bg-gris-100 hover:text-tinta" aria-label="Cambiar el nombre de la sección" title="Cambiar el nombre"><Pencil className="size-3.5" /></button>}
+          </>
+        )}
+        <span className="cifras ml-auto text-sm font-bold">{eur(suma)}</span>
+      </div>
+      {!nombre && abierto && <p className="mb-2 text-xs text-gris-500">Estas líneas todavía no tienen trabajo. Elige su sección en cada línea, o pulsa «Revisar de nuevo» arriba y se la pone sola.</p>}
+      {abierto && <div className="flex flex-col gap-3">{children}</div>}
+    </div>
+  )
+}
+
+/** En cada línea: a qué trabajo pertenece. Se cambia con el desplegable, o se crea una sección nueva. */
+function SelectorSeccion({ valor, opciones, alElegir }: { valor: string | null; opciones: string[]; alElegir: (s: string) => void }) {
+  const [nueva, setNueva] = useState<string | null>(null)
+  if (nueva !== null) return (
+    <form className="inline-flex items-center gap-1" onSubmit={(e) => { e.preventDefault(); if (nueva.trim()) alElegir(nueva.trim()); setNueva(null) }}>
+      <input autoFocus maxLength={80} value={nueva} onChange={(e) => setNueva(e.target.value)} placeholder="Nombre del trabajo" className="w-44 rounded-md border border-gris-200 px-1.5 py-0.5 text-xs text-tinta" aria-label="Nombre de la sección nueva" />
+      <button type="submit" className="grid size-6 place-items-center rounded-md text-verde hover:bg-verde/10" aria-label="Guardar"><Check className="size-3.5" /></button>
+      <button type="button" onClick={() => setNueva(null)} className="grid size-6 place-items-center rounded-md text-gris-500 hover:bg-gris-100" aria-label="Cancelar"><X className="size-3.5" /></button>
+    </form>
+  )
+  return (
+    <label className="inline-flex items-center gap-1" title="El trabajo al que pertenece esta línea (solo para ordenar; el cliente no lo ve)">
+      <FolderOpen className="size-3.5" /><span className="sr-only">Sección</span>
+      <select value={valor ?? ''} onChange={(e) => { const v = e.target.value; if (v === '__nueva') setNueva(''); else if (v !== (valor ?? '')) alElegir(v) }}
+        className={clsx('max-w-[12rem] cursor-pointer truncate rounded-md border-0 bg-gris-50 px-1 py-0.5 text-xs font-semibold hover:bg-gris-100', valor ? 'text-gris-600' : 'text-amarillo-600')}>
+        <option value="">Sin sección</option>
+        {opciones.map((o) => <option key={o} value={o}>{o}</option>)}
+        <option value="__nueva">+ Nueva sección…</option>
+      </select>
+    </label>
+  )
+}
+
+function FilaLinea({ l, req, esAdmin, alCambiar, alFijar, guardando, seleccion, secciones }: { l: Linea; req?: Requerimiento; esAdmin: boolean; alCambiar: (c: Record<string, unknown>) => void; alFijar?: () => void; guardando: boolean; seleccion?: { marcada: boolean; alMarcar: () => void }; secciones?: string[] }) {
   const [editando, setEditando] = useState(false)
   const [cambiando, setCambiando] = useState(false)
   const [equivalente, setEquivalente] = useState(false)
@@ -1393,7 +1866,7 @@ function FilaLinea({ l, req, esAdmin, alCambiar, alFijar, guardando, seleccion }
 
   return (
     <motion.div layout id={'linea-' + l.id} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
-      className={clsx('scroll-mt-24 rounded-2xl border bg-white p-4 shadow-tarjeta transition sm:p-5', descartada ? 'border-gris-200 opacity-60' : sinPrecio || l.estado === 'DATO_PENDIENTE' ? 'border-amarillo-300' : 'border-gris-200/80', guardando && 'animate-pulse')}>
+      className={clsx('scroll-mt-24 rounded-2xl border p-4 shadow-tarjeta transition sm:p-5', l.verificada && !descartada ? 'border-verde/50 bg-verde/[0.06]' : 'bg-white', descartada ? 'border-gris-200 opacity-60' : l.verificada ? '' : sinPrecio || l.estado === 'DATO_PENDIENTE' ? 'border-amarillo-300' : 'border-gris-200/80', guardando && 'animate-pulse')}>
       <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
         {seleccion && <input type="checkbox" className="mt-2.5 size-5 shrink-0 accent-azul-500" checked={seleccion.marcada} onChange={seleccion.alMarcar} aria-label={'Elegir ' + l.concepto} />}
         <Foto src={l.imagen} alt={l.concepto} className="size-14 sm:size-16" relleno={
@@ -1404,6 +1877,7 @@ function FilaLinea({ l, req, esAdmin, alCambiar, alFijar, guardando, seleccion }
           <div className="flex flex-wrap items-center gap-2">
             <AyudaLinea lineaId={l.id} producto={l.referencia_id ?? null}><span className={clsx('font-semibold leading-snug', descartada && 'line-through')}>{l.concepto}</span></AyudaLinea>
             <EstadoLineaChip estado={l.estado} />
+            {l.verificada && !descartada && <span className="inline-flex items-center gap-1 rounded-full bg-verde/15 px-2 py-0.5 text-[11px] font-bold text-verde"><CheckCircle2 className="size-3" /> Verificada</span>}
             {!editando && (
               <div className="ml-auto text-right sm:hidden">
                 <div className="cifras font-display text-base font-extrabold">{sinPrecio ? '—' : eur(l.importe)}</div>
@@ -1411,7 +1885,13 @@ function FilaLinea({ l, req, esAdmin, alCambiar, alFijar, guardando, seleccion }
               </div>
             )}
           </div>
-          <div className="mt-1 text-xs text-gris-400">{[l.tipo === 'PRODUCTO' ? 'Material' : 'Servicio', l.codigo, l.fuente].filter(Boolean).join(' · ')}</div>
+          <div className="mt-1 text-xs text-gris-400">
+            {l.tipo === 'PRODUCTO' ? 'Material' : 'Servicio'}
+            {l.tipo === 'PRODUCTO' && <> · <span className={clsx('font-semibold', l.marca ? 'text-tinta' : 'text-gris-400')}>Marca: {l.marca ?? 'sin indicar'}</span></>}
+            {l.stock !== null && l.stock !== undefined && <> · <span className={clsx('rounded-full px-2 py-0.5 font-semibold', l.stock >= l.cantidad ? 'bg-verde/10 text-verde' : 'bg-rojo/10 text-rojo')}>{l.stock >= l.cantidad ? `En almacén: ${String(l.stock).replace('.', ',')}` : `En almacén solo hay ${String(l.stock).replace('.', ',')}`}</span></>}
+            {[l.codigo, l.fuente].filter(Boolean).map((x) => ' · ' + x).join('')}
+            {secciones && secciones.length > 0 && <> · <SelectorSeccion valor={l.seccion ?? null} opciones={secciones} alElegir={(s) => alCambiar({ seccion: s })} /></>}
+          </div>
           {l.descripcion && (l.tipo === 'PRODUCTO' || l.fuente === 'MANUAL') && <p className="mt-1 line-clamp-2 text-xs text-gris-500 [overflow-wrap:anywhere]">{l.descripcion}</p>}
           {l.aviso && <p className="mt-2 flex gap-1.5 text-sm text-amarillo-600"><AlertTriangle className="mt-0.5 size-4 shrink-0" />{l.aviso}</p>}
           {sinPrecio && <p className="mt-2 text-xs text-gris-500">No hemos encontrado un precio para esto. Elige una de las «Otras opciones», busca otro con «Cambiar», o pon tú el precio en «Poner datos».</p>}
@@ -1452,6 +1932,8 @@ function FilaLinea({ l, req, esAdmin, alCambiar, alFijar, guardando, seleccion }
         <div className="mt-3 flex flex-wrap gap-1.5 sm:pl-12">
           {l.estado === 'REVISION' && !descartada && <Boton variante="principal" className="!px-3 !py-1.5 text-xs" icono={<ClipboardCheck className="size-3.5" />} onClick={() => setRevisando(!revisando)}>{revisando ? 'Cerrar la revisión' : 'Revisar esta línea'}</Boton>}
           {l.estado !== 'ACEPTADO' && l.estado !== 'REVISION' && !descartada && !sinPrecio && l.estado !== 'DATO_PENDIENTE' && <Boton variante="secundario" className="!px-3 !py-1.5 text-xs" icono={<CheckCircle2 className="size-3.5" />} onClick={() => alCambiar({ estado: 'ACEPTADO' })}>Dar por buena</Boton>}
+          {!descartada && !sinPrecio && <Boton variante={l.verificada ? 'secundario' : 'suave'} className={clsx('!px-3 !py-1.5 text-xs', l.verificada && '!border-verde/40 !text-verde')} icono={<CheckCircle2 className="size-3.5" />} onClick={() => alCambiar({ verificada: !l.verificada })}
+            title={l.verificada ? 'Quitar la marca de comprobada' : 'Marca que has comprobado que este es el producto o servicio correcto'}>{l.verificada ? 'Verificada ✓' : 'Marcar como verificada'}</Boton>}
           <Boton variante="suave" className="!px-3 !py-1.5 text-xs" icono={<Pencil className="size-3.5" />} onClick={() => { setCant(String(l.cantidad)); setPrecio(String(l.precio_unitario)); setUnidad(l.unidad ?? ''); setEditando(true) }}>{sinPrecio || l.estado === 'DATO_PENDIENTE' ? 'Poner datos' : 'Editar'}</Boton>
           {l.estado === 'SERVICIO_NO_ENCONTRADO' && esAdmin && <Boton variante="secundario" className="!px-3 !py-1.5 text-xs" icono={<PlusCircle className="size-3.5" />} onClick={() => setCreando(true)}>Crear este servicio</Boton>}
           {!descartada && !buscadorFijo && <Boton variante="suave" className="!px-3 !py-1.5 text-xs" icono={<Repeat2 className="size-3.5" />} onClick={() => setCambiando(!cambiando)}>Cambiar {l.tipo === 'PRODUCTO' ? 'producto' : 'servicio'}</Boton>}

@@ -2,7 +2,7 @@
 import { clsx } from 'clsx'
 import { motion } from 'motion/react'
 import { ChevronDown, ChevronRight, Home, LayoutGrid, Lightbulb, Plug, PlugZap, ShieldCheck, Sparkles, Sun, Wind, Wrench, Zap, type LucideIcon } from 'lucide-react'
-import { useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router-dom'
 import { Aviso, Boton, Cargando, Etiqueta, Tarjeta, entradaClase } from '../componentes/ui'
@@ -10,7 +10,7 @@ import { CamposCliente, clienteVacio, desdeBuscado, type DatosCliente } from '..
 import { CondicionesPago, problemaPago, type CondicionesPagoDatos } from '../componentes/CondicionesPago'
 import { BuscadorCliente } from '../componentes/BuscadorCliente'
 import { BuscadorServicioClim, type ServicioElegido } from '../componentes/BuscadorServicioClim'
-import { Dictado } from '../componentes/Dictado'
+import { Dictado, type ControlDictado } from '../componentes/Dictado'
 import { EstadoPresupuestoChip, Trabajando } from '../componentes/estados'
 import { api, ErrorApi, type Presupuesto, type ResumenPresupuesto } from '../lib/api'
 import { eur, fecha } from '../lib/formato'
@@ -42,6 +42,10 @@ export function Nuevo() {
   const { usuario } = useSesion()
   const navegar = useNavigate()
   const [texto, setTexto] = useState('')
+  const textoAhora = useRef('')   // el texto al instante (el del estado llega un momento después)
+  textoAhora.current = texto
+  const dictado = useRef<ControlDictado | null>(null)
+  const [cerrandoDictado, setCerrandoDictado] = useState(false)
   const [datos, setDatos] = useState<DatosCliente>(clienteVacio)
   const [pago, setPago] = useState<CondicionesPagoDatos | null>(null)
   const [nota, setNota] = useState('')
@@ -51,14 +55,21 @@ export function Nuevo() {
   const ultimos = useQuery({ queryKey: ['presupuestos', 'ultimos'], queryFn: () => api<{ presupuestos: ResumenPresupuesto[] }>('presupuestos?limite=5') })
 
   const crear = useMutation({
-    mutationFn: (cuerpo: unknown) => api<{ presupuesto: Presupuesto }>('presupuestos', { metodo: 'POST', cuerpo }),
+    mutationFn: (cuerpo: unknown) => api<{ presupuesto: Presupuesto }>('presupuestos?segundo_plano=1', { metodo: 'POST', cuerpo }),   // contesta al momento; la IA lo interpreta por detrás (la página del presupuesto espera)
     onSuccess: (r) => navegar('/presupuestos/' + r.presupuesto.id),
     onError: (e) => setError(e instanceof ErrorApi ? e.message : 'No se ha podido enviar.'),
   })
 
-  function enviar(e?: FormEvent) {
+  async function enviar(e?: FormEvent) {
     e?.preventDefault()
     setError('')
+    // Si el micrófono está abierto, se para y se espera a lo último que se dijo: no hace falta pararlo antes de enviar
+    if (dictado.current?.escuchando()) {
+      setCerrandoDictado(true)
+      await dictado.current.terminar()
+      setCerrandoDictado(false)
+    }
+    const texto = textoAhora.current
     if (texto.trim().length < 5) return setError('Escribe el pedido antes de continuar.')
     const falloPago = problemaPago(pago)
     if (falloPago) return setError('Condiciones de pago: ' + falloPago)
@@ -117,9 +128,9 @@ export function Nuevo() {
               placeholder="Ej.: Quiero instalar un cargador de coche eléctrico de 7 kW en mi casa, el garaje está a unos 20 metros del cuadro…" autoFocus />
           </div>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-3 px-5 pb-4 pt-3 sm:px-6">
-            <Dictado etiqueta="Dictar con la voz" alTexto={(t) => setTexto((x) => (x.trim() ? x.replace(/\s+$/, '') + ' ' : '') + t)} />
+            <Dictado etiqueta="Dictar con la voz" control={dictado} alTexto={(t) => setTexto((x) => { const n = (x.trim() ? x.replace(/\s+$/, '') + ' ' : '') + t; textoAhora.current = n; return n })} />
             <p className="min-w-52 flex-1 text-[13px] leading-snug text-gris-600">Cuantos más datos des, mejor: cantidades, medidas, marca y si hay que instalar.</p>
-            <Boton type="submit" cargando={crear.isPending} className="ml-auto shrink-0 whitespace-nowrap !px-6 !py-3 max-lg:hidden" icono={<Sparkles className="size-5" />}>Interpretar pedido</Boton>
+            <Boton type="submit" cargando={crear.isPending || cerrandoDictado} className="ml-auto shrink-0 whitespace-nowrap !px-6 !py-3 max-lg:hidden" icono={<Sparkles className="size-5" />}>Interpretar pedido</Boton>
           </div>
         </Tarjeta>
 
@@ -175,7 +186,7 @@ export function Nuevo() {
 
         {/* Móvil: el botón queda fijo sobre el menú inferior */}
         <div className="sticky bottom-[4.75rem] z-10 -mx-4 border-t border-gris-200 bg-gris-50/90 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6 lg:hidden">
-          <Boton type="submit" cargando={crear.isPending} className="w-full !py-3.5 text-base" icono={<Sparkles className="size-5" />}>Interpretar pedido</Boton>
+          <Boton type="submit" cargando={crear.isPending || cerrandoDictado} className="w-full !py-3.5 text-base" icono={<Sparkles className="size-5" />}>Interpretar pedido</Boton>
         </div>
       </form>
 

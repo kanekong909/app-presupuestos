@@ -4,7 +4,7 @@
 import { clsx } from 'clsx'
 import { AnimatePresence, motion } from 'motion/react'
 import { Mic, Square } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type MutableRefObject } from 'react'
 import { toast } from 'sonner'
 
 // El navegador no trae los tipos de esta API: solo lo que se usa aquí
@@ -33,13 +33,28 @@ const ERRORES: Record<string, string> = {
 
 /** @param alTexto  se llama con cada frase terminada (para añadirla al campo) */
 /** @param etiqueta  si se da, el botón es una pastilla con ese texto («Dictar con la voz») en vez de un círculo solo con el micrófono */
-export function Dictado({ alTexto, className, etiqueta }: { alTexto: (texto: string) => void; className?: string; etiqueta?: string }) {
+/** Para que el formulario pueda terminar el dictado al enviar: para el micrófono y espera a que llegue lo último dicho. */
+export interface ControlDictado { escuchando: () => boolean; terminar: () => Promise<void> }
+
+export function Dictado({ alTexto, className, etiqueta, control }: { alTexto: (texto: string) => void; className?: string; etiqueta?: string; control?: MutableRefObject<ControlDictado | null> }) {
   const Voz = constructorVoz()
   const [escuchando, setEscuchando] = useState(false)
   const [parcial, setParcial] = useState('')
   const reconocedor = useRef<Reconocedor | null>(null)
   const alTextoRef = useRef(alTexto)
   alTextoRef.current = alTexto
+  const provisionalActual = useRef('')   // lo que se está diciendo y aún no es definitivo
+  const alTerminar = useRef<(() => void) | null>(null)
+  if (control) control.current = {
+    escuchando: () => reconocedor.current !== null,
+    terminar: () => new Promise<void>((listo) => {
+      if (!reconocedor.current) return listo()
+      const fin = () => { alTerminar.current = null; listo() }
+      alTerminar.current = fin
+      setTimeout(() => { if (alTerminar.current === fin) { if (provisionalActual.current.trim()) alTextoRef.current(provisionalActual.current.trim()); provisionalActual.current = ''; fin() } }, 2500)   // por si el navegador no avisa
+      reconocedor.current.stop()
+    }),
+  }
 
   useEffect(() => () => reconocedor.current?.stop(), [])
   if (!Voz) return null   // este navegador no tiene dictado
@@ -58,11 +73,19 @@ export function Dictado({ alTexto, className, etiqueta }: { alTexto: (texto: str
         else provisional += frase
       }
       setParcial(provisional)
+      provisionalActual.current = provisional
     }
     r.onerror = (e) => {
       if (e.error !== 'no-speech' && e.error !== 'aborted') toast.error(ERRORES[e.error] ?? 'El dictado ha fallado. Inténtalo otra vez.')
     }
-    r.onend = () => { setEscuchando(false); setParcial('') }
+    r.onend = () => {
+      // Al parar (también al enviar el pedido), lo último dicho que no llegó a ser definitivo se añade igualmente
+      if (alTerminar.current && provisionalActual.current.trim()) alTextoRef.current(provisionalActual.current.trim())
+      provisionalActual.current = ''
+      reconocedor.current = null
+      setEscuchando(false); setParcial('')
+      alTerminar.current?.()
+    }
     reconocedor.current = r
     try { r.start(); setEscuchando(true) } catch { toast.error('No se ha podido empezar a escuchar.') }
   }

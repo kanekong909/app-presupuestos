@@ -132,6 +132,7 @@ function Fila({ t, alCambiar }: { t: TrabajoTipo; alCambiar: () => void }) {
             <span>{t.lineas.length} componentes · {t.creado_por ? t.creado_por + ' · ' : ''}{fecha(t.created_at)}</span>
             {t.palabras && <span>· se encuentra por: {t.palabras}</span>}
           </div>
+          <AvisoMarcas t={t} />
           {t.lineas.length === 0 && <p className="mt-1 flex items-center gap-1 text-xs font-semibold text-amarillo-600"><AlertTriangle className="size-3.5" /> Sin componentes: ábrelo con «Ver componentes» y añade sus productos y servicios.</p>}
           {faltan.length > 0 && <p className="mt-1 flex items-center gap-1 text-xs font-semibold text-amarillo-600"><AlertTriangle className="size-3.5" /> {faltan.length === 1 ? 'Un componente ya no existe en el catálogo' : `${faltan.length} componentes ya no existen en el catálogo`}: se omitirán al usarlo.</p>}
         </div>
@@ -178,10 +179,10 @@ function Componente({ l, unico, ocupado, alCambiar, alQuitar }: { l: TrabajoTipo
   const guardarPrecio = () => { const p = num(precio); if (precio.trim() !== '' && p >= 0 && p !== l.precio_unitario) alCambiar({ precio_unitario: p }); else setPrecio(l.precio_unitario === null ? '' : String(l.precio_unitario)) }
   const alTeclear = (f: () => void) => (e: React.KeyboardEvent<HTMLInputElement>) => { if (e.key === 'Enter') { e.preventDefault(); f() } }
   return (
-    <li className={clsx('px-3 py-2', !l.disponible && 'bg-amarillo-50')}>
+    <li className={clsx('px-3 py-2', (!l.disponible || l.rompe_marca) && 'bg-amarillo-100/50')}>
       <div className="flex flex-wrap items-center gap-2">
         {l.tipo === 'PRODUCTO' ? <Package className="size-4 shrink-0 text-azul-500" /> : <Wrench className="size-4 shrink-0 text-amarillo-600" />}
-        <span className={clsx('min-w-0 flex-1 basis-48 leading-snug', !l.disponible && 'text-amarillo-600')}>{l.concepto}{!l.disponible && ' (ya no está en el catálogo)'}{l.libre && <span className="ml-1 rounded bg-gris-100 px-1.5 py-0.5 text-[10px] font-bold text-gris-500">LIBRE</span>}</span>
+        <span className={clsx('min-w-0 flex-1 basis-48 leading-snug', !l.disponible && 'text-amarillo-600')}>{l.concepto}{!l.disponible && ' (ya no está en el catálogo)'}{l.libre && <span className="ml-1 rounded bg-gris-100 px-1.5 py-0.5 text-[10px] font-bold text-gris-500">LIBRE</span>}{l.tipo === 'PRODUCTO' && <span className={clsx('ml-1.5 text-[11px] font-semibold', l.rompe_marca ? 'text-amarillo-600' : 'text-gris-400')}>· {l.marca ?? 'sin marca'}{l.rompe_marca ? ' (otra marca)' : ''}</span>}</span>
         <input aria-label="Cantidad" className={entradaClase + ' !w-20 !py-1 text-right'} inputMode="decimal" value={cant} onChange={(e) => setCant(e.target.value)} onBlur={guardarCant} onKeyDown={alTeclear(guardarCant)} />
         <input aria-label="Unidad" className={entradaClase + ' !w-16 !py-1'} maxLength={20} value={uni} onChange={(e) => setUni(e.target.value)} onBlur={guardarUni} onKeyDown={alTeclear(guardarUni)} />
         <label className="flex shrink-0 items-center gap-1 text-xs text-gris-600" title="Marcado: se multiplica por la cantidad del compuesto. Sin marcar: va una sola vez (por ejemplo, un desplazamiento).">
@@ -197,5 +198,18 @@ function Componente({ l, unico, ocupado, alCambiar, alQuitar }: { l: TrabajoTipo
       </div>
       {buscando && <BuscadorElemento tipo={l.tipo} inicial={l.concepto.split(' ').slice(0, 3).join(' ')} alCerrar={() => setBuscando(false)} alElegir={(c) => { setBuscando(false); alCambiar({ elegir: { fuente: c.fuente, id: c.id } }) }} />}
     </li>
+  )
+}
+
+/** «Mezcla marcas: Schneider ×4, sin marca ×2»: lo que va junto debería ser de la misma marca. */
+export function AvisoMarcas({ t }: { t: TrabajoTipo }) {
+  if (!t.mezcla_marcas) return null
+  const lista = (t.marcas ?? []).map((m) => `${m.marca ?? 'sin marca'} ×${m.n}`).join(', ')
+  const malos = t.lineas.filter((l) => l.rompe_marca).length
+  return (
+    <p className="mt-1 flex items-start gap-1 text-xs font-semibold text-amarillo-600">
+      <AlertTriangle className="mt-px size-3.5 shrink-0" />
+      <span>Mezcla marcas: {lista}. {malos === 1 ? 'Hay 1 componente' : `Hay ${malos} componentes`} que no {malos === 1 ? 'es' : 'son'} {t.marca_principal ?? 'de la misma marca'}: cámbialo{malos === 1 ? '' : 's'} con «Cambiar por otro» para que todo sea de la misma marca.</span>
+    </p>
   )
 }

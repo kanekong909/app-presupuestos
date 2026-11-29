@@ -41,7 +41,7 @@ export function Documento() {
   const cuentan = p.lineas.filter((l) => CUENTAN.includes(l.estado))
   // Para el cliente, las partidas unificadas salen como UNA línea; en la hoja interna sale todo el desglose
   const sueltas = modo === 'cliente' ? cuentan.filter((l) => l.grupo_id === null) : cuentan
-  const unificadas = modo === 'cliente' ? p.grupos.filter((g) => cuentan.some((l) => l.grupo_id === g.id)) : []
+  const unificadas = modo === 'cliente' ? p.grupos.filter((g) => cuentan.some((l) => l.grupo_id === g.id)).sort((a, b) => b.id - a.id) : []   // la partida más nueva, arriba
   const sumaUnificadas = unificadas.reduce((s, g) => s + g.importe, 0)
   const sinPrecio = p.lineas.filter((l) => !CUENTAN.includes(l.estado) && l.estado !== 'DESCARTADO')
   const costeMaterial = cuentan.filter((l) => l.tipo === 'PRODUCTO' && l.coste !== null).reduce((s, l) => s + (l.coste ?? 0) * l.cantidad, 0)
@@ -146,7 +146,9 @@ export function Documento() {
             )}
 
             {SECCIONES.map(([tipo, titulo]) => {
-              const lineas = sueltas.filter((l) => l.tipo === tipo)
+              // Como en la pantalla: lo añadido a mano arriba (lo más nuevo primero) y debajo lo calculado
+              const deTipo = sueltas.filter((l) => l.tipo === tipo)
+              const lineas = [...deTipo.filter((l) => l.requerimiento_id === null).sort((a, b) => b.id - a.id), ...deTipo.filter((l) => l.requerimiento_id !== null)]
               if (lineas.length === 0) return null
               const suma = lineas.reduce((s, l) => s + l.importe, 0)
               return (

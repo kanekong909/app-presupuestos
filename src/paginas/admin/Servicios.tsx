@@ -154,12 +154,13 @@ export function FormServicio({ servicio, inicial, alCerrar, alGuardar }: { servi
   const [mas, setMas] = useState(() => !!servicio && !!(servicio.palabras_clave || servicio.familia || servicio.subarea || servicio.notas_ia || servicio.lleva_material || Number(servicio.importe_minimo) > 0))
   const [codigoPropio, setCodigoPropio] = useState(!!servicio || !!inicial?.codigo)   // si la persona escribe o elige el código, deja de proponerse solo
   const [nombreQ, setNombreQ] = useState(d.nombre.trim())
-  useEffect(() => { const t = setTimeout(() => setNombreQ(d.nombre.trim()), 350); return () => clearTimeout(t) }, [d.nombre])
+  const [familiaQ, setFamiliaQ] = useState((d.familia ?? '').trim())
+  useEffect(() => { const t = setTimeout(() => { setNombreQ(d.nombre.trim()); setFamiliaQ((d.familia ?? '').trim()) }, 350); return () => clearTimeout(t) }, [d.nombre, d.familia])
 
   const sug = useQuery({
-    queryKey: ['servicios-base', 'sugerencia', d.linea, nombreQ],
+    queryKey: ['servicios-base', 'sugerencia', d.linea, nombreQ, familiaQ],
     enabled: !servicio,
-    queryFn: () => api<SugerenciaServicio>(`base/servicios/sugerencia?linea=${d.linea}&nombre=${encodeURIComponent(nombreQ)}`),
+    queryFn: () => api<SugerenciaServicio>(`base/servicios/sugerencia?linea=${d.linea}&nombre=${encodeURIComponent(nombreQ)}&familia=${encodeURIComponent(familiaQ)}`),
     placeholderData: keepPreviousData,
     staleTime: 30_000,
   })
@@ -178,7 +179,6 @@ export function FormServicio({ servicio, inicial, alCerrar, alGuardar }: { servi
     onError: (e) => setError(mensaje(e)),
   })
   const campo = (k: keyof typeof d) => ({ value: String(d[k] ?? ''), onChange: (e: { target: { value: string } }) => setD({ ...d, [k]: e.target.value }) })
-  const Etiq = ({ t, children, ancho }: { t: string; children: ReactNode; ancho?: string }) => <label className={clsx('block text-xs font-semibold text-gris-600', ancho)}>{t}<div className="mt-0.5">{children}</div></label>
   const compacto = entradaClase + ' !py-1.5 !text-sm'
   const ejemploNombre = ayuda?.sugerido ? ayuda.tipos.find((t) => t.segmento === ayuda.sugerido?.segmento)?.ejemplo : ayuda?.tipos[0]?.ejemplo
 
@@ -198,8 +198,8 @@ export function FormServicio({ servicio, inicial, alCerrar, alGuardar }: { servi
         {/* El cuerpo se desplaza; los botones de abajo se quedan siempre a la vista */}
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-3 sm:px-6">
           <div className="grid grid-cols-2 gap-x-3 gap-y-2.5 sm:grid-cols-4">
-            <Etiq t="Código (único)" ancho="col-span-2">
-              <input className={compacto + ' uppercase'} value={d.codigo} onChange={(e) => { setCodigoPropio(true); setD({ ...d, codigo: e.target.value }) }} placeholder={ayuda ? `${ayuda.prefijo}INS-001` : 'MO-ELE-XXX-001'} required autoFocus={!servicio} />
+            <Etiq t={servicio ? 'Código (único)' : 'Código (único, se pone solo)'} ancho="col-span-2">
+              <input className={compacto + ' uppercase'} value={d.codigo} onChange={(e) => { setCodigoPropio(true); setD({ ...d, codigo: e.target.value }) }} placeholder={servicio ? 'MO-ELE-XXX-001' : 'Se pone solo al escribir el nombre'} required={!!servicio} />
             </Etiq>
             <Etiq t="Línea"><select className={compacto} {...campo('linea')} onChange={(e) => setD({ ...d, linea: e.target.value })}>{Object.entries(LINEAS_SERVICIO).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></Etiq>
             <Etiq t="Estado"><select className={compacto} {...campo('estado')}><option value="ACTIVO">Activo</option><option value="INACTIVO">Desactivado</option></select></Etiq>
@@ -265,4 +265,9 @@ export function FormServicio({ servicio, inicial, alCerrar, alGuardar }: { servi
       </motion.form>
     </motion.div>
   )
+}
+
+/** Etiqueta de un campo del formulario. Va FUERA del formulario: si se creara dentro, con cada letra se volvería a montar y la caja perdería el foco. */
+function Etiq({ t, children, ancho }: { t: string; children: ReactNode; ancho?: string }) {
+  return <label className={clsx('block text-xs font-semibold text-gris-600', ancho)}>{t}<div className="mt-0.5">{children}</div></label>
 }

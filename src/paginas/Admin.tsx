@@ -1,7 +1,7 @@
 // ADMINISTRAR (solo admin) — usuarios, actividad (quién hizo qué) y ajustes del cálculo.
 import { clsx } from 'clsx'
 import { motion } from 'motion/react'
-import { Activity, ArrowRight, BookA, Bookmark, ClipboardCheck, Package, Plus, ScrollText, Settings2, ShieldCheck, StickyNote, Users, Wrench } from 'lucide-react'
+import { Activity, ArrowRight, BookA, Bookmark, Warehouse, ClipboardCheck, Package, Plus, ScrollText, Settings2, ShieldCheck, StickyNote, Users, Wrench } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
@@ -17,10 +17,11 @@ import { Productos } from './admin/Productos'
 import { Reglas } from './admin/Reglas'
 import { Servicios } from './admin/Servicios'
 import { TrabajosTipo } from './admin/TrabajosTipo'
+import { Almacen } from './admin/Almacen'
 import { Sinonimos } from './admin/Sinonimos'
 
-type Pestana = 'usuarios' | 'servicios' | 'productos' | 'sinonimos' | 'reglas' | 'trabajos' | 'notas' | 'actividad' | 'correcciones' | 'ajustes'
-const PESTANAS = [['usuarios', 'Usuarios', Users], ['servicios', 'Servicios', Wrench], ['productos', 'Productos', Package], ['sinonimos', 'Sinónimos', BookA], ['reglas', 'Reglas', ScrollText], ['trabajos', 'Compuestos', Bookmark], ['notas', 'Notas', StickyNote], ['correcciones', 'Correcciones', ClipboardCheck], ['actividad', 'Actividad', Activity], ['ajustes', 'Ajustes', Settings2]] as const
+type Pestana = 'usuarios' | 'servicios' | 'productos' | 'almacen' | 'sinonimos' | 'reglas' | 'trabajos' | 'notas' | 'actividad' | 'correcciones' | 'ajustes'
+const PESTANAS = [['usuarios', 'Usuarios', Users], ['servicios', 'Servicios', Wrench], ['productos', 'Productos', Package], ['almacen', 'Almacén', Warehouse], ['sinonimos', 'Sinónimos', BookA], ['reglas', 'Reglas', ScrollText], ['trabajos', 'Compuestos', Bookmark], ['notas', 'Notas', StickyNote], ['correcciones', 'Correcciones', ClipboardCheck], ['actividad', 'Actividad', Activity], ['ajustes', 'Ajustes', Settings2]] as const
 const mensaje = (e: unknown) => (e instanceof ErrorApi ? e.message : 'No se ha podido hacer.')
 
 export function Admin() {
@@ -43,6 +44,7 @@ export function Admin() {
         {pestana === 'usuarios' && <Usuarios />}
         {pestana === 'servicios' && <Servicios />}
         {pestana === 'productos' && <Productos />}
+        {pestana === 'almacen' && <Almacen />}
         {pestana === 'sinonimos' && <Sinonimos />}
         {pestana === 'reglas' && <Reglas />}
         {pestana === 'trabajos' && <TrabajosTipo />}
